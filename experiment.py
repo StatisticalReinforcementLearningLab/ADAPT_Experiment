@@ -136,6 +136,10 @@ class OnlineContextFill:
         self._seen[key] = out
         return out
 
+    def recall(self, column: str, time: int) -> float:
+        """Value returned by ``apply`` for ``(column, time)``; NaN if never read."""
+        return float(self._seen.get((str(column), int(time)), float("nan")))
+
 
 def _participant_column_mean(df_csv, userid, col, default=0.0):
     """Participant mean of ``col`` in the fitting panel (missing-predictor imputation value)."""
@@ -195,6 +199,7 @@ def _delivered_interaction_fraction(actions, interactions, window=14, fallback=0
 from vani_env import (
     Env,
     EnvConfig,
+    check_panel,
     make_initial_state,
     slot_ema_initials_from_df_fit,
     invert_log_zscore,
@@ -367,15 +372,21 @@ class EpisodeDataset:
 # Anticipated affect is still gated on daily-survey completion.
 # ──────────────────────────────────────────────────────────────────
 
+# The weekly survey is offered on Sunday evening and stays open until Monday
+# evening; the weekly update runs on Monday night. Day offsets from that Sunday
+# on which a completion can still reach the update.
+CHECKIN_WINDOW_OFFSETS = (0, 1)
+
+
 def checkin_window_jw(status, sunday_idx) -> int:
-    """``J_w = 1`` if Sunday of week ``w-1`` or Mon/Tue of week ``w`` is engaged.
+    """``J_w = 1`` if Sunday of week ``w-1`` or Monday of week ``w`` is engaged.
 
     ``status[d] == 0`` is engaged. A missing path (all engaged) returns 1.
     """
     if status is None:
         return 1
     status = np.asarray(status)
-    for offset in (0, 1, 2):
+    for offset in CHECKIN_WINDOW_OFFSETS:
         idx = int(sunday_idx) + int(offset)
         if 0 <= idx < status.size and int(status[idx]) == 0:
             return 1
@@ -400,7 +411,7 @@ class OnlineEnv:
         # ``initial_Ew_hat_for_user``'s default 2.0, not 0.0.
         if seed is not None:
             rd.seed(seed)
-        # STE mode: I_w = 1 every week; J_w is the Sun–Tue engagement window
+        # STE mode: I_w = 1 every week; J_w is the Sun–Mon engagement window
         # (not forced to 1, not a random draw).
         self.ste_mode = bool(ste_mode)
         # Activity path and the legacy constant-hazard draw. The main episode
@@ -505,6 +516,12 @@ class OnlineEnv:
 
         if df_fit_11week_csv is None:
             df_fit_11week_csv = self.params_dir / "df_fit_11week.csv"
+        # The panel must be the one these parameters were fitted with and
+        # must contain this participant (see ``vani_env.check_panel``).
+        check_panel(
+            self.params_dir, participant_id=self.env.cfg.userid,
+            panel_path=df_fit_11week_csv,
+        )
         self.s = make_initial_state(
             df_fit_11week_csv, participant_id=self.env.cfg.userid
         )
@@ -956,6 +973,12 @@ class OnlineEnv:
             J_w=jw,
         )
 
+    def _agent_E_w(self, k):
+        """Perceived-utility approximation ``ê`` of week ``k`` (0 if unavailable)."""
+        if 0 <= k < self.nweek and np.isfinite(self.E_known_all[k]):
+            return float(self.E_known_all[k])
+        return 0.0
+
     def _ensure_day_started(self, sim_w, d_w, d_global):
         """Run morning-day setup once per simulated calendar day."""
         if (sim_w, d_w) not in self._day_started:
@@ -1151,22 +1174,27 @@ class OnlineEnv:
                     packet = self.get_week_packet(k)
                     pf_runtime.update_standard(k, packet, I_w=0)
                     self._dropout_pf_processed = True
+                belief_pending = False
+                I_survey = 0
             else:
                 packet = self.get_week_packet(k)
                 dataset.record_week_start(
                     k, make_state(self.get_context(k, QUERY_D, QUERY_T))
                 )
                 I_w = agent.begin_week(k, packet)
-                if needs_belief:
-                    pf_runtime.update_standard(k, packet, I_w)
+                # The weekly update (belief state, then RLSVI) runs on Monday
+                # night, after the two Monday decisions. ``I_survey`` is the
+                # type of the survey labelled k, requested on Sunday night.
+                belief_pending = bool(needs_belief)
+                I_survey = int(I_w)
 
             self.start_week(k, I_w)
-            if (
-                not agent_frozen
-                and needs_belief
-                and hasattr(agent, "prepare_week")
-            ):
-                agent.prepare_week(k)
+            if not agent_frozen and needs_belief:
+                # Monday decisions use the week-(k-1) policy.
+                if hasattr(agent, "prepare_monday"):
+                    agent.prepare_monday(k)
+                elif hasattr(agent, "prepare_week"):
+                    agent.prepare_week(k)
 
             for d in range(N_RL_DAYS):
                 d_global = self._day_idx(k, d)
@@ -1180,14 +1208,18 @@ class OnlineEnv:
                     if k + 1 < self.nweek:
                         dataset.A_hist[k + 1:, :, :] = 0
                         dataset.pi_A_hist[k + 1:, :, :] = np.nan
-                # Day 0 walks under last week's beta; refit beta_k before day 1.
-                if (
-                    not self.dropped_out
-                    and needs_belief
-                    and d == 1
-                    and hasattr(agent, "update_rlsvi")
-                ):
-                    agent.update_rlsvi(k)
+                # Monday night (before day 1): update the belief state with
+                # the week-(k-1) data and the survey labelled k, then refit
+                # RLSVI. The belief update also runs if the participant
+                # dropped out on Monday, so the filter stays in step.
+                if d == 1 and belief_pending:
+                    pf_runtime.update_standard(k, packet, I_survey)
+                    belief_pending = False
+                    if not self.dropped_out:
+                        if hasattr(agent, "prepare_monday") and hasattr(agent, "prepare_week"):
+                            agent.prepare_week(k)
+                        if hasattr(agent, "update_rlsvi"):
+                            agent.update_rlsvi(k)
                 for t in range(self.K):
                     step_idx = self._step_idx(k, d, t)
                     self._generate_prior2hour_for_slot(k, d, t, d_global, step_idx)
@@ -1197,7 +1229,15 @@ class OnlineEnv:
                         context = self.get_context(k, d, t)
                         state = make_state(context)
                         self.myopic_cate[k, d, t] = self.myopic_cae_cate(d, t)
-                        A_wdt, pi_A = agent.act(k, d, t, state)
+                        # Monday: the weekly update has not run yet, so the
+                        # action uses last week's perceived-utility value (the
+                        # agents use last week's belief and policy). The stored
+                        # training state keeps the week-k value.
+                        act_state = state
+                        if d == 0 and k >= 1:
+                            act_state = dict(state)
+                            act_state["E_w"] = self._agent_E_w(k - 1)
+                        A_wdt, pi_A = agent.act(k, d, t, act_state)
                         dataset.record_walking(k, d, t, state, A_wdt, pi_A)
                     self.step_action(k, d, t, A_wdt, I_w)
 
@@ -1589,13 +1629,14 @@ class OnlineEnv:
         u1 = self.env.gen_tool_U1(pu, sim_w)
         u2 = self.env.gen_tool_U2(pu, sim_w)
         j_draw = self.env.gen_week_present(pu, weekly_idx)
-        # Sunday of this week plus Monday and Tuesday of the next week.
+        # Sunday of this week plus Monday of the next week (survey window).
         if self.ste_mode:
             j_w = float(checkin_window_jw(self._activity_status, d_global))
             window_closed = j_w < 0.5
         else:
             window_closed = all(
-                not self._day_is_active(d_global + offset) for offset in (0, 1, 2)
+                not self._day_is_active(d_global + offset)
+                for offset in CHECKIN_WINDOW_OFFSETS
             )
             j_w = 0.0 if window_closed else j_draw
         hide_weekly = self.dropped_out or window_closed
@@ -1665,6 +1706,28 @@ class OnlineEnv:
             self.env.cfg.ema_prior2hour_scale,
         )
 
+    def _pf_context(self, step_idx):
+        """Context ``C`` of a decision slot as the agent saw it when it decided.
+
+        The belief-state mediator models use the same five context variables
+        as the RL state, with the same imputation of missing entries
+        (``OnlineContextFill``). Reading the raw logs instead leaves NaN
+        regressors after a disengaged day (yesterday's steps, prior-2h steps,
+        the self-reported active fraction), which makes the mediator
+        likelihood and posteriors NaN. A slot whose context was never read
+        (after dropout) returns NaN and is dropped by ``build_pf_data``.
+        """
+        recall = self._context_fill.recall
+        return {
+            name: recall(name, step_idx)
+            for name in ("yesterday_steps", "prior2h", "active_days",
+                         "suggestions", "interact")
+        }
+
+    def _calendar_is_weekend(self, d_w):
+        """Weekend indicator from the calendar (never missing)."""
+        return 1.0 if self._day_of_week_norm(d_w)[1] >= 6 else 0.0
+
     def _pf_foursc_row(self, step_idx):
         sim_w, d_w, t_sim, d_global = self._decode_step_idx(step_idx)
         Ah = float(self.action_all[step_idx])
@@ -1679,17 +1742,16 @@ class OnlineEnv:
         else:
             prev = self.stepCountNext4HourAll[step_idx - 1]
             lag1 = float(prev) if np.isfinite(prev) else 0.0
+        C = self._pf_context(step_idx)
         return build_fourSC_features(
-            yesterdayStepCount=self.logYesterdayStepCount[d_global],
-            prior2HourStepCount=float(self.prior2HourStepCountAll[step_idx]),
-            activitySuggestionsSentLast7Days=float(
-                self.activitySuggestionsSentLast7DaysAll[step_idx]
-            ),
-            activitySuggestionInteractLast7Days=self.logActivitySuggestionInteractLast7Days[step_idx],
-            activeDaysLast7Days=self.logActiveDaysLast7Days[d_global],
-            isWeekend=self.logIsWeekend[d_global],
+            yesterdayStepCount=C["yesterday_steps"],
+            prior2HourStepCount=C["prior2h"],
+            activitySuggestionsSentLast7Days=C["suggestions"],
+            activitySuggestionInteractLast7Days=C["interact"],
+            activeDaysLast7Days=C["active_days"],
+            isWeekend=self._calendar_is_weekend(d_w),
             decisionTimeSlot=float(t_sim),
-            perceivedUtility=self.E_known_all[sim_w],
+            perceivedUtility=self._agent_E_w(sim_w),
             caeAverageLastWeek=0.0,
             Ah=Ah,
             stepCountNext4HourLag1=lag1,
@@ -1702,19 +1764,17 @@ class OnlineEnv:
         base = self._step_idx(sim_w, d_w, 0)
         ws_m = float(self.action_all[base])
         ws_a = float(self.action_all[base + 1])
-        rb = float(self.activitySuggestionsSentLast7DaysAll[base])
-        if not np.isfinite(rb):
-            rb = float(self._agent_burden) if np.isfinite(self._agent_burden) else 0.0
+        C = self._pf_context(base)
         return build_antic_features(
             dailyAnticipatedAffectYesterday=self.logDailyAnticipatedAffectYesterday[d_global],
-            activeDaysLast7Days=self.logActiveDaysLast7Days[d_global],
-            isWeekend=self.logIsWeekend[d_global],
-            perceivedUtility=self.E_known_all[sim_w],
+            activeDaysLast7Days=C["active_days"],
+            isWeekend=self._calendar_is_weekend(d_w),
+            perceivedUtility=self._agent_E_w(sim_w),
             caeAverageLastWeek=0.0,
-            activitySuggestionsSentLast7Days=rb,
+            activitySuggestionsSentLast7Days=C["suggestions"],
             ws_morning=ws_m,
             ws_afternoon=ws_a,
-            pu=self.E_known_all[sim_w],
+            pu=self._agent_E_w(sim_w),
             cae=0.0,
         )
 
@@ -2303,13 +2363,19 @@ def _apply_share_priors(mu, Sigma, *, design):
     return mu, Sigma
 
 
+# Stage-2 priors by weekly target: ``v4`` shaped CAE, ``v4_cae`` CAE only.
+STAGE2_PRIOR_NAMES = ("v4", "v4_cae")
+# Q priors of the redistribution arms (``est_prior.Q_REDISTRIBUTION_VARIANTS``).
+Q_REDISTRIBUTION_PRIOR_NAMES = ("v4", "v4_cae", "v4_cae_g0")
+
+
 def _default_reward_redistribution_priors():
     daily = {
         name: {"mu_0": np.zeros(p), "Sigma_0": np.eye(p), "sigma2": 1.0}
         for name, p in P_DAILY_MEDIATOR.items()
     }
     stage2 = {}
-    for name in ("v4",):
+    for name in STAGE2_PRIOR_NAMES:
         mu = np.zeros(P_REDISRIBUTION)
         Sig = np.eye(P_REDISRIBUTION)
         mu, Sig = _apply_share_priors(mu, Sig, design=name)
@@ -2320,7 +2386,7 @@ def _default_reward_redistribution_priors():
 def _default_variant_q_priors():
     return {
         name: {"mu_0": np.zeros(P_RL_MICRO), "Sigma_0": np.eye(P_RL_MICRO), "sigma2": 1.0}
-        for name in ("g09", "v4")
+        for name in ("g09",) + Q_REDISTRIBUTION_PRIOR_NAMES
     }
 
 
@@ -2370,6 +2436,20 @@ def _fill_missing_stage1_priors(daily):
     return out
 
 
+def _fill_missing_stage2_priors(stage2):
+    """Zero/identity Stage-2 prior for a weekly target a saved file predates."""
+    out = dict(stage2)
+    _, defaults = _default_reward_redistribution_priors()
+    for name in STAGE2_PRIOR_NAMES:
+        if name not in out:
+            out[name] = defaults[name]
+            _setup_log(
+                f"[priors] Stage-2 prior {name} missing; using zero/identity "
+                "(rerun est_prior.py)."
+            )
+    return out
+
+
 def _coerce_redistribution_priors(priors):
     """Map a saved Stage-2 η onto ψ with realized next_me and no PV_hat.
 
@@ -2384,7 +2464,7 @@ def _coerce_redistribution_priors(priors):
     Coefficients are not clipped.
     """
     out = {}
-    priors = {k: v for k, v in priors.items() if k == "v4"} or dict(priors)
+    priors = {k: v for k, v in priors.items() if k in STAGE2_PRIOR_NAMES} or dict(priors)
     for name, prior in priors.items():
         mu = np.asarray(prior["mu_0"], dtype=float).ravel()
         Sig = np.asarray(prior["Sigma_0"], dtype=float)
@@ -2652,12 +2732,12 @@ def _configure_priors(params_dir=None, *, force=False):
                 name: _coerce_q_prior(prior, P_RL_MICRO, f"q_redistribution.{name}")
                 for name, prior in _priors["q_redistribution"].items()
             })
-            missing_q = [n for n in ("v3", "v4", "v4_resid") if n not in _priors["q_redistribution"]]
+            missing_q = [n for n in Q_REDISTRIBUTION_PRIOR_NAMES
+                         if n not in _priors["q_redistribution"]]
             if missing_q:
                 _setup_log(
-                    f"[priors] q_redistribution missing {missing_q}; "
-                    "V5 falls back to g09 and V6-leftover to v4 until "
-                    "est_prior.py is rerun."
+                    f"[priors] q_redistribution missing {missing_q}; those "
+                    "arms use a zero/identity Q prior until est_prior.py is rerun."
                 )
         else:
             _setup_log(
@@ -2732,9 +2812,10 @@ def _configure_priors(params_dir=None, *, force=False):
     for name, p in P_DAILY_MEDIATOR.items():
         assert daily_mediator_priors[name]["mu_0"].shape == (p,)
         assert daily_mediator_priors[name]["Sigma_0"].shape == (p, p)
-    assert "v4" in redistribution_priors, "V4 Stage-2 prior missing"
-    assert redistribution_priors["v4"]["mu_0"].shape == (P_REDISRIBUTION,)
-    assert redistribution_priors["v4"]["Sigma_0"].shape == (P_REDISRIBUTION, P_REDISRIBUTION)
+    redistribution_priors = _fill_missing_stage2_priors(redistribution_priors)
+    for _name in STAGE2_PRIOR_NAMES:
+        assert redistribution_priors[_name]["mu_0"].shape == (P_REDISRIBUTION,)
+        assert redistribution_priors[_name]["Sigma_0"].shape == (P_REDISRIBUTION, P_REDISRIBUTION)
     _P_MTD_JOINT = P_RL_BOTTLENECK + P_RL_MICRO
     assert mu_0_mtd_joint.shape    == (_P_MTD_JOINT,), \
         f"joint mu_0 dim {mu_0_mtd_joint.shape} != ({_P_MTD_JOINT},)"
@@ -2810,9 +2891,9 @@ def _apply_fitted_loo_priors(fitted, held_out_uid):
         )
         for name, prior in fitted["reward_redistribution"]["daily_mediators"].items()
     })
-    redistribution_priors = _coerce_redistribution_priors(
+    redistribution_priors = _fill_missing_stage2_priors(_coerce_redistribution_priors(
         fitted["reward_redistribution"]["redistribution"]
-    )
+    ))
     joint = fitted.get("q_td_modify_joint") or {}
     mu_joint = joint.get("mu_0")
     joint_ok = (
@@ -3081,7 +3162,8 @@ def run_micro_query_reward_design(uid, seed=42, reward_design="v4", gamma_bar=0.
                                    params_dir=None, engagement_bonus=None,
                                    engagement_rho=None, stage2_mode="learned",
                                    stage1_source="ridge",
-                                   add_terminal_residual=False):
+                                   add_terminal_residual=False,
+                                   use_potential=True, noise_rho=None):
     """Run one of the protocol reward designs V1--V4.
 
     V1/V2 use the engagement-biased weekly target ``b̂_{w+1} + λ ê_{w+1}``,
@@ -3093,6 +3175,11 @@ def run_micro_query_reward_design(uid, seed=42, reward_design="v4", gamma_bar=0.
     Stage-2 leftover on Saturday afternoon.
     ``ê_{w+1}`` is used only in that weekly Stage-2 target, not in Stage-2
     slot features.
+
+    ``use_potential=False`` (V4) redistributes the weekly CAE belief mean
+    only, without ``F``; its priors are ``v4_cae`` (γ̄ > 0) and ``v4_cae_g0``
+    (γ̄ = 0, one-week horizon). ``noise_rho`` sets the persistence of the
+    RLSVI perturbations when it should differ from γ̄.
 
     ``stage2_mode="fixed_full"`` / ``"fixed_cae"`` (V4 base) replace the
     learned Stage-2 η with the known mediator→target map (PF CAE prior
@@ -3114,7 +3201,13 @@ def run_micro_query_reward_design(uid, seed=42, reward_design="v4", gamma_bar=0.
         engagement_rho = ENGAGEMENT_RHO
     if engagement_bonus is None:
         engagement_bonus = ENGAGEMENT_BONUS
-    if add_terminal_residual:
+    stage2_key = reward_design
+    if not use_potential:
+        if reward_design != "v4":
+            raise ValueError("use_potential=False is defined for reward_design='v4' only")
+        stage2_key = "v4_cae"
+        q_prior = variant_q_priors["v4_cae_g0" if float(gamma_bar) == 0.0 else "v4_cae"]
+    elif add_terminal_residual:
         q_prior = variant_q_priors.get("v4_resid") or variant_q_priors.get("v4")
     elif reward_design in variant_q_priors:
         q_prior = variant_q_priors[reward_design]
@@ -3137,10 +3230,11 @@ def run_micro_query_reward_design(uid, seed=42, reward_design="v4", gamma_bar=0.
         rng=np.random.default_rng(seed), reward_design=reward_design,
         engagement_bonus=engagement_bonus, engagement_rho=engagement_rho,
         daily_mediator_priors=daily_mediator_priors,
-        redistribution_prior=redistribution_priors.get(reward_design),
+        redistribution_prior=redistribution_priors.get(stage2_key),
         update_sigma2_q_online=True,
         stage2_mode=stage2_mode, ew_coefs=ew_coefs, stage1_source=stage1_source,
         add_terminal_residual=add_terminal_residual,
+        use_potential=use_potential, noise_rho=noise_rho,
     )
     return oenv.run_episode(agent, dataset, week0_actions=week0_actions, I_hist=I_hist), oenv
 
@@ -3363,15 +3457,20 @@ def run_random_send(
 # Algorithm registry: same names / order as ``EXPERIMENT_ALGORITHMS``.
 _ALGORITHM_RUNNERS = {
     "rl_v1_base_g09": partial(run_micro_query, gamma_bar=0.9),
-    "rl_v2_mtd_g09": partial(run_micro_query_mtd, gamma_bar=0.9),
-    "rl_v5_invariant_weekly": partial(
-        run_micro_query_reward_design, reward_design="v3", gamma_bar=0.9),
+    "rl_v7_base_g05": partial(run_micro_query, gamma_bar=0.5),
+    # Redistribution of the weekly CAE belief mean only (no shaping term).
+    "rl_v9_redist_cae_g09": partial(
+        run_micro_query_reward_design, reward_design="v4", gamma_bar=0.9,
+        use_potential=False),
+    # Same slot rewards with weekly discount 0: the value of a decision is the
+    # sum of the remaining slot rewards of its week. Perturbations keep the
+    # persistence 0.9 of the other γ̄ = 0.9 arms.
+    "rl_v10_redist_cae_g0": partial(
+        run_micro_query_reward_design, reward_design="v4", gamma_bar=0.0,
+        use_potential=False, noise_rho=0.9),
+    # Redistribution of the shaped target b̂ + γ̄ ê' − ê.
     "rl_v6_invariant_redistributed": partial(
         run_micro_query_reward_design, reward_design="v4", gamma_bar=0.9),
-    "rl_v6_invariant_redistributed_resid": partial(
-        run_micro_query_reward_design, reward_design="v4", gamma_bar=0.9,
-        add_terminal_residual=True),
-    "rl_v7_base_g05": partial(run_micro_query, gamma_bar=0.5),
     "never_send": run_never_send,
     "always_send": run_always_send,
     "random_send": run_random_send,
@@ -3625,10 +3724,13 @@ if __name__ == "__main__":
     parser.add_argument(
         "--prior-mode",
         choices=["loo", "saved"],
-        default=os.getenv("ADAPR_PRIOR_MODE", "loo"),
+        default=os.getenv("ADAPR_PRIOR_MODE", "saved"),
         help=(
-            "loo (default): refit a warm-start prior bundle excluding each drawn "
-            "participant; saved: use the folder's shared rl_priors.json."
+            "saved (default): zero-mean, identity-covariance priors unless "
+            "USE_ESTIMATED_PRIORS=1, which loads the folder's shared "
+            "rl_priors.json; loo: a prior bundle fitted without each drawn "
+            "participant. Testbed comparisons of the RL variants use the "
+            "default (saved, USE_ESTIMATED_PRIORS unset)."
         ),
     )
     parser.add_argument(

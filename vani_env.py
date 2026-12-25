@@ -2689,6 +2689,98 @@ def _state_updates_from_df_fit_row(row):
     return out
 
 
+# ---------------------------------------------------------------------------
+# Panel / parameter consistency
+#
+# Parameter files travel through git; the fitting panel ``df_fit_11week.csv``
+# holds participant data and is copied by hand. The two can drift apart (new
+# parameters next to an old panel), and the simulator would then start
+# participants from wrong or default initial states without any message.
+# ``panel_fingerprint.json`` (tracked) records which panel the parameters
+# belong to; ``check_panel`` stops when the local panel is a different file or
+# does not contain the participant. ``ADAPR_SKIP_PANEL_CHECK=1`` turns the
+# check off.
+# ---------------------------------------------------------------------------
+PANEL_NAME = "df_fit_11week.csv"
+PANEL_FINGERPRINT_NAME = "panel_fingerprint.json"
+_PANEL_CACHE: dict = {}
+
+
+def _panel_info(path) -> dict:
+    """sha256, row count and participant ids of a panel file (cached)."""
+    import hashlib
+
+    path = Path(path)
+    st = path.stat()
+    key = (str(path.resolve()), st.st_mtime_ns, st.st_size)
+    hit = _PANEL_CACHE.get(key)
+    if hit is not None:
+        return hit
+    sha = hashlib.sha256(path.read_bytes()).hexdigest()
+    ids = pd.read_csv(path, usecols=["ParticipantIdentifier"])["ParticipantIdentifier"]
+    info = {
+        "sha256": sha,
+        "n_rows": int(ids.size),
+        "users": frozenset(int(u) for u in ids.unique()),
+    }
+    _PANEL_CACHE[key] = info
+    return info
+
+
+def write_panel_fingerprint(params_dir) -> Path:
+    """Record the fingerprint of ``<params_dir>/df_fit_11week.csv``."""
+    params_dir = Path(params_dir)
+    info = _panel_info(params_dir / PANEL_NAME)
+    out = params_dir / PANEL_FINGERPRINT_NAME
+    out.write_text(json.dumps({
+        "file": PANEL_NAME,
+        "sha256": info["sha256"],
+        "n_rows": info["n_rows"],
+        "n_users": len(info["users"]),
+    }, indent=2) + "\n", encoding="utf-8")
+    return out
+
+
+def check_panel(params_dir, participant_id=None, panel_path=None) -> None:
+    """Stop if the local panel does not belong to these parameters.
+
+    * The panel must exist.
+    * If ``panel_fingerprint.json`` is present, the panel's sha256 must match.
+    * ``participant_id``, when given, must have rows in the panel.
+    """
+    if os.environ.get("ADAPR_SKIP_PANEL_CHECK", "").strip() == "1":
+        return
+    params_dir = Path(params_dir)
+    panel = Path(panel_path) if panel_path is not None else params_dir / PANEL_NAME
+    if not panel.is_file():
+        raise FileNotFoundError(
+            f"{panel} not found. The simulator reads each participant's initial "
+            "state from this panel; copy it from the cluster next to the "
+            "parameter files (it is not in git)."
+        )
+    info = _panel_info(panel)
+    fp_path = params_dir / PANEL_FINGERPRINT_NAME
+    if fp_path.is_file():
+        want = json.loads(fp_path.read_text(encoding="utf-8"))
+        if str(want.get("sha256")) != info["sha256"]:
+            raise RuntimeError(
+                f"{panel} does not match {fp_path.name}: the parameters in "
+                f"{params_dir.name} were fitted with a panel of "
+                f"{want.get('n_users')} participants / {want.get('n_rows')} rows "
+                f"(sha256 {str(want.get('sha256'))[:12]}…), the local file has "
+                f"{len(info['users'])} participants / {info['n_rows']} rows "
+                f"(sha256 {info['sha256'][:12]}…). Copy the current panel from "
+                "the cluster, or set ADAPR_SKIP_PANEL_CHECK=1 to run anyway."
+            )
+    if participant_id is not None and int(participant_id) not in info["users"]:
+        raise RuntimeError(
+            f"Participant {participant_id} has no rows in {panel} "
+            f"({len(info['users'])} participants). Its initial state would be "
+            "silently replaced by defaults; copy the current panel from the "
+            "cluster, or set ADAPR_SKIP_PANEL_CHECK=1 to run anyway."
+        )
+
+
 def _resolve_df_fit_11week_path(explicit_path=None):
     import os
 

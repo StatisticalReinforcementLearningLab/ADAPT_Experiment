@@ -1783,6 +1783,9 @@ df_fit.loc[df_fit["ParticipantIdentifier"].isin(userid_all)].to_csv(
     work_folder / "df_fit_11week.csv",
     index=False,
 )
+# Record which panel these parameters belong to (tracked; the panel is not).
+from vani_env import write_panel_fingerprint
+print(f"panel fingerprint -> {write_panel_fingerprint(work_folder)}")
 
 cohort_check_dir = PROJECT_ROOT / "docs" / "cohort_checks_20261017"
 cohort_check_dir.mkdir(parents=True, exist_ok=True)

@@ -87,12 +87,16 @@ class MicroQueryAgent:
         # Shared across variants via ``shared_episode_exogenous``; do not redraw.
         return int(self.dataset.I_hist[k])
 
-    def prepare_week(self, k):
-        """Post-belief setup: day-0 walking policy uses last week's beta."""
+    def prepare_monday(self, k):
+        """Week start: Monday decisions use last week's policy."""
         if k == 0:
             return
         self._current_betas_day1 = self.betas_store.get(k - 1, self.betas_store[0])
         self._current_betas_rest = None
+
+    def prepare_week(self, k):
+        """Monday night, after the belief update: nothing to fit here."""
+        return
 
     def update_rlsvi(self, k):
         """RLSVI refit for week ``k`` (used from day 1 onward)."""
@@ -135,11 +139,13 @@ class MicroQueryAgent:
                 0.5,
             )
 
-        # Day 0 uses the previous week's beta; days 1..5 use the refit beta.
+        # Monday (day 0) precedes the weekly update: it uses the previous
+        # week's policy and belief. Days 1..5 use the week-k values.
         betas = self._current_betas_rest if d >= 1 else self._current_betas_day1
+        kb = k if d >= 1 else k - 1
 
-        phi_1 = build_phi_action(self.b_hat_hist[k], self.b_tilde_hist[k], state, d, t, 1)
-        phi_0 = build_phi_action(self.b_hat_hist[k], self.b_tilde_hist[k], state, d, t, 0)
+        phi_1 = build_phi_action(self.b_hat_hist[kb], self.b_tilde_hist[kb], state, d, t, 1)
+        phi_0 = build_phi_action(self.b_hat_hist[kb], self.b_tilde_hist[kb], state, d, t, 0)
         pi_hat = ensemble_action_prob(phi_1, phi_0, betas)
         pi_A = clip_prob(pi_hat, self.epsilon_0)
         A_wdt = self.rng.binomial(1, pi_A)

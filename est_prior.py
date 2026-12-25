@@ -42,16 +42,12 @@ RL Q (no TD modify, weekly CAE)
    q_no_td_modify                 γ̄=0.5   -> rl_v7_base_g05
    q_no_td_modify_g09             γ̄=0.9   -> rl_v1_base_g09
 
-RL Q weekly potential (V5)      -> q_redistribution.v3
-   Terminal reward = Y + F, F = γ̄ E_{w+1} − E_w
-   (matches ``rl_v5_invariant_weekly``)
-
-RL Q redistributed V4           -> q_redistribution.v4
-   Slot rewards φᵀη, no leftover
-   (matches ``rl_v6_invariant_redistributed``)
-                                -> q_redistribution.v4_resid
-   φᵀη plus Saturday leftover so the week sums to Y + F
-   (matches ``rl_v6_invariant_redistributed_resid``)
+RL Q redistributed (slot rewards φᵀη, no leftover) -> q_redistribution
+   v4          shaped CAE Y + γ̄ E_{w+1} − E_w, γ̄=0.9 -> rl_v6_invariant_redistributed
+   v4_cae      weekly CAE only, γ̄=0.9              -> rl_v9_redist_cae_g09
+   v4_cae_g0   weekly CAE only, γ̄=0 (one-week horizon) -> rl_v10_redist_cae_g0
+   (``v3`` and ``v4_resid`` belonged to arms that were removed; a saved
+   file may still contain them and they are ignored.)
 
 RL Q joint (eta, beta)          -> mu_0_micro_mtd_joint, ...
    Modified-TD-loss RLSVI at γ̄=0.9. Used by rl_v2_mtd_g09.
@@ -1269,9 +1265,16 @@ def _redistribution_week_phi(td: Dict[str, np.ndarray], k: int,
     return out
 
 
-def _v4_week_targets(td: Dict[str, np.ndarray], *, gamma_bar: float) -> np.ndarray:
-    """V4 / V5 weekly scalar ``Y_w + γ̄ E_{w+1} − E_w`` (needs a successor week)."""
+def _v4_week_targets(td: Dict[str, np.ndarray], *, gamma_bar: float,
+                     potential: bool = True) -> np.ndarray:
+    """Weekly redistribution target (needs a successor week).
+
+    ``potential=True``: ``Y_w + γ̄ E_{w+1} − E_w`` (shaped CAE, V4 / V5).
+    ``potential=False``: ``Y_w`` only (redistributed CAE, ``v4_cae``).
+    """
     n = td["n_w"] - 1
+    if not potential:
+        return np.asarray(td["R_week"][:n], dtype=float).copy()
     return (
         td["R_week"][:n]
         + float(gamma_bar) * td["E_w_start"][1:n + 1]
@@ -1333,32 +1336,35 @@ def fit_reward_redistribution_priors(
             eta[slot_med] = _sc_eta_for_tensor(td, slot_med)
         user_daily_eta.append(eta)
 
-    user_fits, user_s2, X_all, y_all = [], [], [], []
-    for td, eta_user in zip(tensors, user_daily_eta):
-        n = td["n_w"] - 1
-        X_user = np.stack([_redistribution_week_phi(td, k, eta_user) for k in range(n)])
-        y_user = _v4_week_targets(td, gamma_bar=gamma_bar)
-        theta, s2 = _ridge_fit(X_user, y_user, alpha=RIDGE_ALPHA_RL)
-        user_fits.append(theta); user_s2.append(s2)
-        X_all.append(np.stack([_redistribution_week_phi(td, k, pooled_daily_eta)
-                                for k in range(n)]))
-        y_all.append(y_user)
-    pooled, _ = _ridge_fit(np.vstack(X_all), np.concatenate(y_all), alpha=RIDGE_ALPHA_RL)
-    mu, Sigma, sigma2 = _pool_user_fits(
-        pooled, user_fits, user_s2, X_pooled=np.vstack(X_all))
-    stage2 = {
-        "v4": {
+    # Stage 2, one prior per weekly target: ``v4`` redistributes the shaped
+    # target Y + γ̄ E' − E, ``v4_cae`` the weekly CAE only.
+    stage2 = {}
+    for name, potential in (("v4", True), ("v4_cae", False)):
+        user_fits, user_s2, X_all, y_all = [], [], [], []
+        for td, eta_user in zip(tensors, user_daily_eta):
+            n = td["n_w"] - 1
+            X_user = np.stack([_redistribution_week_phi(td, k, eta_user) for k in range(n)])
+            y_user = _v4_week_targets(td, gamma_bar=gamma_bar, potential=potential)
+            theta, s2 = _ridge_fit(X_user, y_user, alpha=RIDGE_ALPHA_RL)
+            user_fits.append(theta); user_s2.append(s2)
+            X_all.append(np.stack([_redistribution_week_phi(td, k, pooled_daily_eta)
+                                    for k in range(n)]))
+            y_all.append(y_user)
+        pooled, _ = _ridge_fit(np.vstack(X_all), np.concatenate(y_all), alpha=RIDGE_ALPHA_RL)
+        mu, Sigma, sigma2 = _pool_user_fits(
+            pooled, user_fits, user_s2, X_pooled=np.vstack(X_all))
+        stage2[name] = {
             "mu_0": mu, "Sigma_0": Sigma, "sigma2": sigma2,
             "psi_has_next_my": False,
             "psi_has_next_me": True,
             "psi_has_pv_hat": False,
         }
-    }
     return {"daily_mediators": daily, "redistribution": stage2}
 
 
 def _fit_redistribution_coefficients(
     td: Dict[str, np.ndarray], *, gamma_bar: float = GAMMA_BAR,
+    potential: bool = True,
 ):
     """Plug-in Stage-1/2 fits used to construct the V4 FQI target."""
     daily = {name: _daily_eta_for_tensor(td, name) for name in _DAILY_MEDIATORS}
@@ -1366,7 +1372,7 @@ def _fit_redistribution_coefficients(
         daily[slot_med] = _sc_eta_for_tensor(td, slot_med)
     n = td["n_w"] - 1
     X = np.stack([_redistribution_week_phi(td, k, daily) for k in range(n)])
-    y = _v4_week_targets(td, gamma_bar=gamma_bar)
+    y = _v4_week_targets(td, gamma_bar=gamma_bar, potential=potential)
     eta, _ = _ridge_fit(X, y, alpha=RIDGE_ALPHA_RL)
     return daily, eta, y
 
@@ -1745,16 +1751,20 @@ def fit_q_potential_prior(
 def fit_q_redistribution_prior(
     df_fit: pd.DataFrame, *, gamma_terminal: float = GAMMA_TERMINAL,
     add_terminal_residual: bool = False,
+    potential: bool = True,
 ) -> Dict[str, Any]:
-    """FQI prior for V4 using its redistributed TD rewards.
+    """FQI prior for the redistributed TD rewards.
 
     ``add_terminal_residual=False`` matches V6 (φᵀη only).
     ``True`` matches V6+leftover (week sums to ``Y + F``).
+    ``potential=False`` redistributes the weekly CAE only (``v4_cae``);
+    with ``gamma_terminal=0`` nothing is carried across the week boundary
+    (``v4_cae_g0``).
     """
 
     def _shape(feats, td):
         daily, eta, targets = _fit_redistribution_coefficients(
-            td, gamma_bar=gamma_terminal)
+            td, gamma_bar=gamma_terminal, potential=potential)
         return _attach_redistributed_rewards(
             feats, td, daily, eta, targets,
             add_terminal_residual=add_terminal_residual,
@@ -2467,7 +2477,7 @@ def load_estimated_priors(path: Path = OUTPUT_PATH) -> Dict[str, Any]:
             name: {"mu_0": arr(prior["mu_0"]),
                    "Sigma_0": arr(prior["Sigma_0"]), "sigma2": float(prior["sigma2"])}
             for name, prior in q_redistribution.items()
-            if name in {"v3", "v4", "v4_resid"}
+            if name in {"v3", "v4", "v4_resid", *Q_REDISTRIBUTION_VARIANTS}
         }
     if redistribution is not None:
         out["daily_mediator_priors"] = {
@@ -2503,6 +2513,23 @@ def load_estimated_priors(path: Path = OUTPUT_PATH) -> Dict[str, Any]:
     return out
 
 
+# Q priors of the redistribution arms in ``EXPERIMENT_ALGORITHMS``:
+#   v4         shaped CAE (Y + γ̄ E' − E), γ̄ = 0.9   -> rl_v6_invariant_redistributed
+#   v4_cae     weekly CAE only, γ̄ = 0.9             -> rl_v9_redist_cae_g09
+#   v4_cae_g0  weekly CAE only, γ̄ = 0               -> rl_v10_redist_cae_g0
+Q_REDISTRIBUTION_VARIANTS = ("v4", "v4_cae", "v4_cae_g0")
+
+
+def _fit_q_redistribution_variants(df_q: pd.DataFrame) -> Dict[str, Any]:
+    return {
+        "v4": fit_q_redistribution_prior(df_q, gamma_terminal=0.9),
+        "v4_cae": fit_q_redistribution_prior(
+            df_q, gamma_terminal=0.9, potential=False),
+        "v4_cae_g0": fit_q_redistribution_prior(
+            df_q, gamma_terminal=0.0, potential=False),
+    }
+
+
 def fit_all_priors(df_fit: pd.DataFrame) -> Dict[str, Any]:
     """Fit every runtime prior from an already-filtered analysis dataset.
 
@@ -2516,12 +2543,7 @@ def fit_all_priors(df_fit: pd.DataFrame) -> Dict[str, Any]:
     reward_redistribution = fit_reward_redistribution_priors(df_q, gamma_bar=0.9)
     q_no_mod = fit_q_prior(df_q, gamma_terminal=0.5)
     q_no_mod_g09 = fit_q_prior(df_q, gamma_terminal=0.9)
-    q_redistribution = {
-        "v3": fit_q_potential_prior(df_q, gamma_terminal=0.9),
-        "v4": fit_q_redistribution_prior(df_q, gamma_terminal=0.9),
-        "v4_resid": fit_q_redistribution_prior(
-            df_q, gamma_terminal=0.9, add_terminal_residual=True),
-    }
+    q_redistribution = _fit_q_redistribution_variants(df_q)
     q_mod_joint = fit_q_td_modify_joint_prior(df_q, gamma_terminal=0.9)
     return {
         "pf": pf,
@@ -2634,11 +2656,7 @@ def main() -> Dict[str, Any]:
           f"sigma2={q_no_mod_g09['sigma2']:.4f}")
 
     print("Fitting V5 / V6 / V6-leftover Q priors (γ̄=0.9) ...")
-    q_redistribution = {
-        "v3": fit_q_potential_prior(df_q, gamma_terminal=0.9),
-        "v4": fit_q_redistribution_prior(df_q, gamma_terminal=0.9),
-        "v4_resid": fit_q_redistribution_prior(df_q, gamma_terminal=0.9, add_terminal_residual=True),
-    }
+    q_redistribution = _fit_q_redistribution_variants(df_q)
     for variant, prior in q_redistribution.items():
         print(f"  Q ({variant}): p={len(prior['mu_0'])}, sigma2={prior['sigma2']:.4f}")
 

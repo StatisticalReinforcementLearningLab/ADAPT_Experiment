@@ -79,7 +79,8 @@ class MicroQueryRewardDesignAgent:
                  engagement_rho=0.5, daily_mediator_priors=None,
                  redistribution_prior=None, stage2_mode="learned",
                  ew_coefs=None, stage1_source="ridge",
-                 add_terminal_residual=False, **kwargs):
+                 add_terminal_residual=False, use_potential=True,
+                 noise_rho=None, **kwargs):
         # Keep the constructor compatible with MicroQueryAgent's parameters.
         names = [
             "W", "J", "B", "epsilon_0", "mu_0_rl", "Sigma_0_rl", "sigma2_rl",
@@ -91,6 +92,14 @@ class MicroQueryRewardDesignAgent:
         values.update(kwargs)
         self.__dict__.update(values)
         self.reward_design = reward_design
+        # ``use_potential=False`` (V4 only): the weekly target is the CAE
+        # belief mean alone, without the shaping term γ̄ ê_{w+1} − ê_w.
+        self.use_potential = bool(use_potential)
+        if not self.use_potential and reward_design != "v4":
+            raise ValueError("use_potential=False is defined for the redistributed design (v4) only")
+        # Persistence of the RLSVI perturbations; ``None`` means γ̄ (the
+        # default rule). The one-week-horizon arm (γ̄ = 0) passes 0.9.
+        self.noise_rho = None if noise_rho is None else float(noise_rho)
         self.engagement_rho = float(engagement_rho)
         self._fixed_lambda = (
             None if engagement_bonus is None else float(engagement_bonus)
@@ -118,6 +127,8 @@ class MicroQueryRewardDesignAgent:
         self.add_terminal_residual = bool(add_terminal_residual)
         if self.add_terminal_residual and stage2_mode != "learned":
             raise ValueError("add_terminal_residual is only defined for learned Stage 2")
+        if not self.use_potential and stage2_mode != "learned":
+            raise ValueError("use_potential=False is only defined for learned Stage 2")
         self._pf_rows = {}
         self._pf_theta = None
         self.ew_coefs = dict(ew_coefs) if ew_coefs is not None else None
@@ -255,11 +266,19 @@ class MicroQueryRewardDesignAgent:
         y = require_finite_belief(self.b_hat_hist[k + 1], week=k + 1)
         if self.reward_design in {"v1", "v2"}:
             return y + self.engagement_bonus * self._engagement(k + 1)
-        if self.reward_design in {"v3", "v4"}:
+        if self.reward_design in {"v3", "v4"} and self.use_potential:
             return y + self._potential(k)
         return y
 
+    def prepare_monday(self, k):
+        """Week start: Monday decisions use last week's policy."""
+        if k == 0:
+            return
+        self._current_betas_day1 = self.betas_store.get(k - 1, self.betas_store[0])
+        self._current_betas_rest = None
+
     def prepare_week(self, k):
+        """Monday night, after the belief update: Stage-1/2 fits for week ``k``."""
         if k == 0:
             return
         if self.reward_design in {"v1", "v2"}:
@@ -528,7 +547,7 @@ class MicroQueryRewardDesignAgent:
         z_prev = self.z_store.get(k - 1, self.z_store[0])
         self.betas_store[k], self.z_store[k] = compute_rlsvi_betas(
             Phi, targets, self.mu_0_rl, self.Sigma_0_rl, self.sigma2_rl,
-            self.gamma_bar, z_prev, self.rng)
+            self.gamma_bar, z_prev, self.rng, rho=self.noise_rho)
         self.steps_since_target_update += 1
         if self.steps_since_target_update >= self.target_update_C:
             self.betas_target, self.steps_since_target_update = self.betas_store[k], 0
@@ -537,9 +556,12 @@ class MicroQueryRewardDesignAgent:
     def act(self, k, d, t, state):
         if k == 0:
             return int(self.dataset.A_hist[0, d, t]), 0.5
+        # Monday (day 0) precedes the weekly update: previous week's policy
+        # and belief.
         betas = self._current_betas_rest if d >= 1 else self._current_betas_day1
-        p1 = build_phi_action(self.b_hat_hist[k], self.b_tilde_hist[k], state, d, t, 1)
-        p0 = build_phi_action(self.b_hat_hist[k], self.b_tilde_hist[k], state, d, t, 0)
+        kb = k if d >= 1 else k - 1
+        p1 = build_phi_action(self.b_hat_hist[kb], self.b_tilde_hist[kb], state, d, t, 1)
+        p0 = build_phi_action(self.b_hat_hist[kb], self.b_tilde_hist[kb], state, d, t, 0)
         pi = clip_prob(ensemble_action_prob(p1, p0, betas), self.epsilon_0)
         return int(self.rng.binomial(1, pi)), float(pi)
 
@@ -570,4 +592,5 @@ class MicroQueryRewardDesignAgent:
             out["stage2_mode"] = self.stage2_mode
             out["stage1_source"] = self.stage1_source
             out["add_terminal_residual"] = self.add_terminal_residual
+            out["use_potential"] = self.use_potential
         return out

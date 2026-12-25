@@ -41,10 +41,9 @@ NOISY_FIELD = "cae_runs"         # realized (with noise)
 
 markers = {
     "rl_v1_base_g09": "o:",
-    "rl_v2_mtd_g09": "^:",
-    "rl_v5_invariant_weekly": "d:",
     "rl_v6_invariant_redistributed": "d-",
-    "rl_v6_invariant_redistributed_resid": "s-",
+    "rl_v9_redist_cae_g09": "^-",
+    "rl_v10_redist_cae_g0": "d:",
     "rl_v7_base_g05": "o-",
     "never_send": "x-",
     "always_send": "*-",

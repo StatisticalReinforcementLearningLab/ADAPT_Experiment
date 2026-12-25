@@ -26,28 +26,28 @@ STAGE2_PSI_SHARE_NAMES = ("AA", "FW", "PJ", "SC")
 # must use this order; leftover npz from dropped arms are ignored.
 EXPERIMENT_ALGORITHMS = (
     "rl_v1_base_g09",
-    "rl_v2_mtd_g09",
-    "rl_v5_invariant_weekly",
-    "rl_v6_invariant_redistributed",
-    "rl_v6_invariant_redistributed_resid",
     "rl_v7_base_g05",
+    "rl_v9_redist_cae_g09",
+    "rl_v10_redist_cae_g0",
+    "rl_v6_invariant_redistributed",
     "never_send",
     "always_send",
     "random_send",
 )
 EXPERIMENT_ALGORITHM_LABELS = {
     "rl_v1_base_g09": "RL base (γ̄=0.9)",
-    "rl_v2_mtd_g09": "RL + bottleneck TD (γ̄=0.9)",
-    "rl_v5_invariant_weekly": "RL V3: return-invariant weekly reward (γ̄=0.9)",
-    "rl_v6_invariant_redistributed": "RL V4: return-invariant redistributed reward (γ̄=0.9)",
-    "rl_v6_invariant_redistributed_resid": (
-        "RL V4: return-invariant redistributed + terminal residual (γ̄=0.9)"
-    ),
-    "rl_v7_base_g05": "RL base (γ̄=0.5 sensitivity)",
+    "rl_v7_base_g05": "RL base (γ̄=0.5)",
+    "rl_v9_redist_cae_g09": "RL redistributed CAE (γ̄=0.9)",
+    "rl_v10_redist_cae_g0": "RL redistributed CAE, one-week horizon (γ̄=0)",
+    "rl_v6_invariant_redistributed": "RL redistributed shaped CAE (γ̄=0.9)",
     "never_send": "Never send (π_A=0)",
     "always_send": "Always send (π_A=1)",
     "random_send": "Random send (π_A=0.5)",
 }
+# Removed arms (bottleneck TD ``rl_v2_mtd_g09``, weekly potential shaping
+# ``rl_v5_invariant_weekly``, terminal residual
+# ``rl_v6_invariant_redistributed_resid``): their agent classes remain for
+# reference but are not run.
 
 
 def _env_flag(name, default=True):
@@ -1999,6 +1999,16 @@ def build_pf_data(
     delta_antic = np.array([antic_cae_delta(X_antic[i]) for i in range(X_antic.shape[0])])
     y_antic = dailyAnticipatedAffectObsAll[antic_rows].copy()
 
+    # A response whose regressors are not all finite cannot be used: treat it
+    # as unobserved (its likelihood factor is 1) and zero the row so no NaN
+    # reaches the particle regressions.
+    for X_m, y_m in ((X_four, y_four), (X_antic, y_antic)):
+        bad = ~np.all(np.isfinite(X_m), axis=1)
+        y_m[bad] = np.nan
+        X_m[bad] = 0.0
+    delta_four = np.array([fourSC_cae_delta(X_four[i]) for i in range(X_four.shape[0])])
+    delta_antic = np.array([antic_cae_delta(X_antic[i]) for i in range(X_antic.shape[0])])
+
     X_MY_base.extend([X_four, X_antic])
     cae_delta_MY.extend([delta_four, delta_antic])
     M_Y_obs.extend([y_four, y_antic])
@@ -2022,7 +2032,7 @@ def build_pf_data(
             fourSC_cae_delta(X_four_c[i]) for i in range(X_four_c.shape[0])
         ])
         y_four_c = stepCountNext4HourAll[four_rows_c].copy()
-        obs_mask_four = np.isfinite(y_four_c)
+        obs_mask_four = np.isfinite(y_four_c) & np.all(np.isfinite(X_four_c), axis=1)
         X_cumul_MY_base.append(X_four_c[obs_mask_four])
         cae_delta_cumul_MY.append(delta_four_c[obs_mask_four])
         week_idx_cumul_MY.append(four_sw_idx[obs_mask_four])
@@ -2039,7 +2049,7 @@ def build_pf_data(
         X_antic_c = np.array([antic_row_fn(int(r)) for r in antic_rows_c], dtype=float)
         X_antic_c[antic_day_idx == 0, antic_lag1_col] = 0.0
         y_antic_c = dailyAnticipatedAffectObsAll[antic_rows_c].copy()
-        obs_mask = np.isfinite(y_antic_c)
+        obs_mask = np.isfinite(y_antic_c) & np.all(np.isfinite(X_antic_c), axis=1)
         delta_antic_c = np.array([
             antic_cae_delta(X_antic_c[i]) for i in range(X_antic_c.shape[0])
         ])

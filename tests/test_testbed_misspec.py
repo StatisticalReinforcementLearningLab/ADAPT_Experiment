@@ -521,8 +521,13 @@ def test_d_random_send_matches_pooled_84day_table():
 
 
 def test_ste_checkin_window_jw_and_iw_always_one():
-    """Sun–Tue all inactive → J_w = 0; any engaged day → J_w = 1; I_w = 1."""
+    """Sun–Mon all inactive → J_w = 0; any engaged day → J_w = 1; I_w = 1.
+
+    The survey stays open until Monday evening (the update is on Monday
+    night), so an engaged Tuesday does not open the window.
+    """
     from experiment import (
+        CHECKIN_WINDOW_OFFSETS,
         N_RL_DAYS,
         N_RL_SLOTS,
         SUNDAY_D_W,
@@ -530,13 +535,17 @@ def test_ste_checkin_window_jw_and_iw_always_one():
         _make_online_env,
     )
 
+    assert CHECKIN_WINDOW_OFFSETS == (0, 1)
     status = np.ones(21, dtype=int)
     sunday = 6
     assert checkin_window_jw(status, sunday) == 0
-    for offset in (0, 1, 2):
+    for offset in CHECKIN_WINDOW_OFFSETS:
         path = status.copy()
         path[sunday + offset] = 0
         assert checkin_window_jw(path, sunday) == 1
+    tuesday_only = status.copy()
+    tuesday_only[sunday + 2] = 0
+    assert checkin_window_jw(tuesday_only, sunday) == 0
     saturday_only = status.copy()
     saturday_only[sunday - 1] = 0
     assert checkin_window_jw(saturday_only, sunday) == 0

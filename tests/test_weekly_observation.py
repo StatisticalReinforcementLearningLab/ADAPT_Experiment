@@ -191,8 +191,9 @@ def test_no_g097_algorithm_and_prior_files_still_load(tmp_path):
 
     from est_prior import load_estimated_priors
 
+    # A file written before the arm was removed still carries the key; the
+    # saved file may or may not (it is dropped when 09 is rerun).
     raw = json.loads((VANILLA / "rl_priors.json").read_text())
-    assert "q_no_td_modify_g097" in raw
     raw["q_no_td_modify_g097"] = {"not": "a prior"}
     prior_path = tmp_path / "rl_priors.json"
     prior_path.write_text(json.dumps(raw))
@@ -202,7 +203,6 @@ def test_no_g097_algorithm_and_prior_files_still_load(tmp_path):
     assert "q_no_td_modify_g09" in loaded
 
     qraw = json.loads((VANILLA / "rl_q_priors.json").read_text())
-    assert "q_no_td_modify_g097" in qraw
     assert np.asarray(qraw["q_no_td_modify_g09"]["mu_0"]).ndim == 1
 
     loo = json.loads((VANILLA / "loo_priors" / "held_out_13.json").read_text())
