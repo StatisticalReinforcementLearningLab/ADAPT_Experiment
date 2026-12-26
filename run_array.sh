@@ -35,6 +35,10 @@ POLICY_PRIOR_VAR_SCALE="${POLICY_PRIOR_VAR_SCALE:-10}"
 POLICY_PRIOR_VAR_FLOOR="${POLICY_PRIOR_VAR_FLOOR:-0.1}"
 # 1 = Q action block includes C (default). 0 = A*[1, E, b̂, b̃] only.
 ACTION_BLOCK_C="${ACTION_BLOCK_C:-1}"
+# Belief-state estimator: ensemble_em (default), ensemble_sampling, or pf.
+ADAPR_BELIEF="${ADAPR_BELIEF:-ensemble_em}"
+# How RLSVI uses the belief ensemble: plugin (default) or memberwise.
+ADAPR_COUPLING="${ADAPR_COUPLING:-plugin}"
 
 cd "$SLURM_SUBMIT_DIR"
 mkdir -p logs
@@ -69,6 +73,8 @@ export ZERO_CENTRE_POLICY_PRIORS
 export POLICY_PRIOR_VAR_SCALE
 export POLICY_PRIOR_VAR_FLOOR
 export ACTION_BLOCK_C
+export ADAPR_BELIEF
+export ADAPR_COUPLING
 export SAVE_MODE=compact
 
 if [ "${PRIOR_MODE}" != "saved" ] && [ "${PRIOR_MODE}" != "loo" ]; then
@@ -104,6 +110,11 @@ if [ -z "${RESULTS_ROOT:-}" ]; then
   if [ "${ZERO_CENTRE_POLICY_PRIORS}" = "1" ]; then
     RESULTS_ROOT="${RESULTS_ROOT}_zc_qs1"
   fi
+  # One results folder per belief-state estimator.
+  RESULTS_ROOT="${RESULTS_ROOT}_${ADAPR_BELIEF}"
+  if [ "${ADAPR_COUPLING}" != "plugin" ]; then
+    RESULTS_ROOT="${RESULTS_ROOT}_${ADAPR_COUPLING}"
+  fi
 fi
 export RESULTS_ROOT
 # Job requests 1 CPU; stop NumPy/OpenBLAS from spawning extra threads.
@@ -124,6 +135,8 @@ echo "ZERO_CENTRE_POLICY_PRIORS=${ZERO_CENTRE_POLICY_PRIORS}"
 echo "POLICY_PRIOR_VAR_SCALE=${POLICY_PRIOR_VAR_SCALE}"
 echo "POLICY_PRIOR_VAR_FLOOR=${POLICY_PRIOR_VAR_FLOOR}"
 echo "ACTION_BLOCK_C=${ACTION_BLOCK_C}"
+echo "ADAPR_BELIEF=${ADAPR_BELIEF}"
+echo "ADAPR_COUPLING=${ADAPR_COUPLING}"
 echo "NWEEK=${NWEEK}"
 echo "RESULTS_ROOT=${RESULTS_ROOT}"
 echo "SAVE_MODE=${SAVE_MODE}"

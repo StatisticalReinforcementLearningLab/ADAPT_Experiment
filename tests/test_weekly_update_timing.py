@@ -55,7 +55,10 @@ def test_monday_uses_last_weeks_belief_and_policy(short_episode, monkeypatch):
     events = []
     seen = {}
 
-    orig_pf = ah.ParticleFilterRuntime.update_standard
+    # Spy on the belief runtime in use (ensemble by default, PF with ADAPR_BELIEF=pf).
+    runtime_cls = (ah.ParticleFilterRuntime if ex.BELIEF_METHOD == "pf"
+                   else ex.EnsembleBeliefRuntime)
+    orig_pf = runtime_cls.update_standard
     orig_rlsvi = MicroQueryAgent.update_rlsvi
     orig_act = MicroQueryAgent.act
 
@@ -77,7 +80,7 @@ def test_monday_uses_last_weeks_belief_and_policy(short_episode, monkeypatch):
         seen["agent"] = self
         return orig_act(self, k, d, t, state)
 
-    monkeypatch.setattr(ah.ParticleFilterRuntime, "update_standard", pf)
+    monkeypatch.setattr(runtime_cls, "update_standard", pf)
     monkeypatch.setattr(MicroQueryAgent, "update_rlsvi", rlsvi)
     monkeypatch.setattr(MicroQueryAgent, "act", act)
 

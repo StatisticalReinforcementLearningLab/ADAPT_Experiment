@@ -17,6 +17,8 @@ from algorithm_helpers import (
 
 STAGE2_MODES = ("learned", "fixed_full", "fixed_cae")
 STAGE1_SOURCES = ("ridge", "pf")
+from memberwise import MemberwiseMixin
+
 # Index of each Stage-1 share in ``daily_mediator_shares`` output.
 _SHARE_IDX = {name: i for i, name in enumerate(STAGE1_SHARE_NAMES)}
 _TERMINAL = (N_RL_DAYS - 1, N_RL_SLOTS - 1)
@@ -27,7 +29,7 @@ _N_PV_SLOTS = N_RL_DAYS * N_RL_SLOTS
 _N_DAILY = N_RL_DAYS
 
 
-class MicroQueryRewardDesignAgent:
+class MicroQueryRewardDesignAgent(MemberwiseMixin):
     """Base RLSVI with one of V1--V4 reward designs.
 
     V1/V2 use the engagement-biased weekly target ``b̂_{w+1} + λ ê_{w+1}``,
@@ -477,6 +479,25 @@ class MicroQueryRewardDesignAgent:
             q[b] = (p1 if a_star else p0) @ eval_betas[b]
         return q
 
+    def _week_slot_rewards(self, kp, daily, eta):
+        """(6, 2) Stage-2 slot rewards of week ``kp`` (mixture summaries)."""
+        full = self.get_full_mediators(kp)
+        rewards = np.empty((N_RL_DAYS, N_RL_SLOTS))
+        for d in range(N_RL_DAYS):
+            for t in range(N_RL_SLOTS):
+                if self.stage2_mode == "learned":
+                    rewards[d, t] = self._slot_phi(kp, d, t, full, daily) @ eta
+                else:
+                    rewards[d, t] = self._fixed_map_slot_reward(
+                        kp, d, t, self.dataset.A_hist[kp, d, t], daily,
+                        self.get_state(kp, d, t))
+        if self.stage2_mode != "learned":
+            rewards[_TERMINAL] += self._fixed_map_remainder(kp)
+        elif self.add_terminal_residual:
+            leftover = self._week_return_target(kp) - float(np.sum(rewards))
+            rewards[_TERMINAL] += leftover
+        return rewards
+
     def _redistributed_training_data(self, k_cur, eval_betas, select_betas, daily, eta):
         """TD rows using Stage-2 slot rewards ``φ^⊤ η`` (V2 and V4).
 
@@ -487,21 +508,7 @@ class MicroQueryRewardDesignAgent:
         """
         rows, targets = [], [[] for _ in range(self.B)]
         for kp in range(k_cur):
-            full = self.get_full_mediators(kp)
-            rewards = np.empty((N_RL_DAYS, N_RL_SLOTS))
-            for d in range(N_RL_DAYS):
-                for t in range(N_RL_SLOTS):
-                    if self.stage2_mode == "learned":
-                        rewards[d, t] = self._slot_phi(kp, d, t, full, daily) @ eta
-                    else:
-                        rewards[d, t] = self._fixed_map_slot_reward(
-                            kp, d, t, self.dataset.A_hist[kp, d, t], daily,
-                            self.get_state(kp, d, t))
-            if self.stage2_mode != "learned":
-                rewards[_TERMINAL] += self._fixed_map_remainder(kp)
-            elif self.add_terminal_residual:
-                leftover = self._week_return_target(kp) - float(np.sum(rewards))
-                rewards[_TERMINAL] += leftover
+            rewards = self._week_slot_rewards(kp, daily, eta)
             for d in range(N_RL_DAYS):
                 for t in range(N_RL_SLOTS):
                     state = self.get_state(kp, d, t)
@@ -518,6 +525,25 @@ class MicroQueryRewardDesignAgent:
         if k == 0 or self._current_betas_rest is not None:
             return
         eval_betas = self.betas_store.get(k - 1, self.betas_store[0])
+        if self.coupling == "memberwise":
+            # Each RLSVI member is fitted to its own belief member. The slot
+            # rewards come from the mixture summaries and are shared.
+            if self.reward_design not in {"v2", "v4"}:
+                raise NotImplementedError(
+                    "member-wise coupling is defined for the redistribution designs here; "
+                    "the base algorithm uses MicroQueryAgent")
+            daily, eta = self.daily_eta_store[k], self.eta_store[k]
+            rewards = np.array([self._week_slot_rewards(kp, daily, eta) for kp in range(k)])
+            rho = self.gamma_bar if self.noise_rho is None else self.noise_rho
+            self.betas_store[k], self.z_store[k], self.sigma2_rl = self._memberwise_update(
+                k, eval_betas, self.betas_target,
+                self.z_store.get(k - 1, self.z_store[0]), rho, slot_rewards=rewards)
+            self.sigma2_rl_hist[k] = float(self.sigma2_rl)
+            self.steps_since_target_update += 1
+            if self.steps_since_target_update >= self.target_update_C:
+                self.betas_target, self.steps_since_target_update = self.betas_store[k], 0
+            self._current_betas_rest = self.betas_store[k]
+            return
         if self.reward_design in {"v2", "v4"}:
             # The helper evaluates one completed week at a time.  Its feature
             # callback needs the matching decomposition; all rows use the
@@ -560,6 +586,9 @@ class MicroQueryRewardDesignAgent:
         # and belief.
         betas = self._current_betas_rest if d >= 1 else self._current_betas_day1
         kb = k if d >= 1 else k - 1
+        if self.coupling == "memberwise":
+            pi = self._memberwise_pi(kb, state, d, t, betas)
+            return int(self.rng.binomial(1, pi)), float(pi)
         p1 = build_phi_action(self.b_hat_hist[kb], self.b_tilde_hist[kb], state, d, t, 1)
         p0 = build_phi_action(self.b_hat_hist[kb], self.b_tilde_hist[kb], state, d, t, 0)
         pi = clip_prob(ensemble_action_prob(p1, p0, betas), self.epsilon_0)

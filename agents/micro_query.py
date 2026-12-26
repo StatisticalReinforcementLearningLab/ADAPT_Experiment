@@ -12,9 +12,10 @@ from algorithm_helpers import (
     empirical_bayes_sigma2_ensemble,
     ensemble_action_prob,
 )
+from memberwise import MemberwiseMixin
 
 
-class MicroQueryAgent:
+class MicroQueryAgent(MemberwiseMixin):
     def __init__(
         self,
         W, J, B, epsilon_0,
@@ -104,6 +105,18 @@ class MicroQueryAgent:
             return
 
         betas_eval = self.betas_store.get(k - 1, self.betas_store[0])
+        if self.coupling == "memberwise":
+            # Each RLSVI member is fitted to its own belief member.
+            self.betas_store[k], self.z_store[k], self.sigma2_rl = self._memberwise_update(
+                k, betas_eval, self.betas_target,
+                self.z_store.get(k - 1, self.z_store[0]), self.gamma_bar)
+            self.sigma2_rl_hist[k] = float(self.sigma2_rl)
+            self.steps_since_target_update += 1
+            if self.steps_since_target_update >= self.target_update_C:
+                self.betas_target = self.betas_store[k]
+                self.steps_since_target_update = 0
+            self._current_betas_rest = self.betas_store[k]
+            return
         Phi_rl, targets_rl = build_rl_training_data(
             k, self.dataset.A_hist, self.b_hat_hist, self.b_tilde_hist,
             betas_eval, self.betas_target, self.gamma_dt,
@@ -144,10 +157,13 @@ class MicroQueryAgent:
         betas = self._current_betas_rest if d >= 1 else self._current_betas_day1
         kb = k if d >= 1 else k - 1
 
-        phi_1 = build_phi_action(self.b_hat_hist[kb], self.b_tilde_hist[kb], state, d, t, 1)
-        phi_0 = build_phi_action(self.b_hat_hist[kb], self.b_tilde_hist[kb], state, d, t, 0)
-        pi_hat = ensemble_action_prob(phi_1, phi_0, betas)
-        pi_A = clip_prob(pi_hat, self.epsilon_0)
+        if self.coupling == "memberwise":
+            pi_A = self._memberwise_pi(kb, state, d, t, betas)
+        else:
+            phi_1 = build_phi_action(self.b_hat_hist[kb], self.b_tilde_hist[kb], state, d, t, 1)
+            phi_0 = build_phi_action(self.b_hat_hist[kb], self.b_tilde_hist[kb], state, d, t, 0)
+            pi_hat = ensemble_action_prob(phi_1, phi_0, betas)
+            pi_A = clip_prob(pi_hat, self.epsilon_0)
         A_wdt = self.rng.binomial(1, pi_A)
         return int(A_wdt), float(pi_A)
 

@@ -1,0 +1,714 @@
+"""Ensemble estimate of the CAE belief state.
+
+An ensemble of ``K`` members replaces the particle filter. Each member has its
+own parameters for the four working models (step count ``SC``, anticipated
+affect ``AA``, CAE transition ``Y``, short CAE ``tY``). Given a member's
+parameters the working models are a linear Gaussian state-space model for the
+weekly CAE, so the member's belief is Gaussian and is computed by a Kalman
+filter. The belief state is the equally weighted mixture of the members.
+
+At the Monday-night update of week ``k`` the new data are the mediator
+responses of week ``k-1`` and the weekly survey labelled ``k``. Each member
+
+1. updates its parameters, by one of
+
+   ``"em"``        online EM on its own perturbed copy of the data, with its
+                   own prior centre. The E-step runs the filter forward over
+                   the whole perturbed history with the member's current
+                   parameters and doubled noise variances, and uses the
+                   one-step pair distribution of every week (no backward
+                   smoothing). The M-step is a penalized regression.
+   ``"sampling"``  the same filter on the recorded data; each week's pair of
+                   CAE values is drawn from the same pair distribution, and the
+                   parameters are drawn from their Gaussian conditional
+                   distribution;
+
+   both restricted to the stable region (bounded lag coefficients of the two
+   mediator models, bounded coefficient of last week's CAE, and bounded CAE
+   loop gain);
+
+2. refilters the recorded data of all weeks with the new parameters. This
+   gives the belief about every week ``w' <= k`` given the data up to its own
+   survey, computed with the week-``k`` parameters. RLSVI uses these
+   recomputed summaries for the states and rewards of earlier weeks.
+
+Notation follows ``docs/adapt_doc_edits_20261224/adapt_doc_edits.tex``
+(Section 3.5). Index ``j`` of the belief arrays is the CAE labelled ``j``
+(``j = 0`` is the baseline ``Y_1``); the pair of week record ``j`` is
+``(Y_j, Y_{j+1})``.
+"""
+from __future__ import annotations
+
+from itertools import combinations, product
+
+import numpy as np
+from scipy.special import ndtr, ndtri
+
+from scipy.optimize import minimize_scalar
+
+from algorithm_helpers import (
+    EB_SIGMA2_MIN,
+    PF_THETA_ANTIC_NAMES,
+    PF_THETA_FOURSC_NAMES,
+    _CAE_AR1_COL,
+    _eb_neg_marginal_loglik,
+    outcome_from_packet,
+)
+
+BELIEF_METHODS = ("em", "sampling")
+G_BAR = 0.95                 # bound of the stable region
+_PRIOR_REJECTION_TRIES = 400
+_REJECTION_ROUNDS = 30       # exact truncated draws by rejection, then Gibbs
+_GIBBS_SWEEPS = 50
+# Noise variances: the initial value counts as this many observed responses.
+# Without it the estimate is degenerate while a model has few responses.
+EB_PRIOR_WEIGHT = 1.0
+
+# Coefficients that define the stable region.
+_SC_LAG = PF_THETA_FOURSC_NAMES.index("stepCountNext4HourLag1")
+_SC_Y = PF_THETA_FOURSC_NAMES.index("caeAverageLastWeek")
+_SC_AY = PF_THETA_FOURSC_NAMES.index("Ah*caeAverageLastWeek")
+_AA_LAG = PF_THETA_ANTIC_NAMES.index("anticipated_affect_yesterday")
+_AA_Y = PF_THETA_ANTIC_NAMES.index("CAE_avg_lastweek")
+_AA_A0Y = PF_THETA_ANTIC_NAMES.index("A0_morning_by_CAE_avg_lastweek")
+_AA_A1Y = PF_THETA_ANTIC_NAMES.index("A1_afternoon_by_CAE_avg_lastweek")
+# CAE transition regressors: [intercept, Y lag, SC EWMA, AA EWMA].
+_Y_SC = 2
+_Y_AA = 3
+
+
+# ---------------------------------------------------------------------------
+# Noise variance
+# ---------------------------------------------------------------------------
+def noise_variance(X, y, mu_0, Sigma_0, s2_init, weight=EB_PRIOR_WEIGHT):
+    """Noise variance of ``y = X theta + eps``, ``theta ~ N(mu_0, Sigma_0)``.
+
+    Maximizes the marginal likelihood of Algorithm 5 (``theta`` integrated
+    out) times the likelihood of ``weight`` pseudo-responses with residual
+    variance ``s2_init``. With no response the result is ``s2_init``; with
+    many responses it is the empirical-Bayes estimate.
+    """
+    X = np.asarray(X, dtype=float)
+    y = np.asarray(y, dtype=float).ravel()
+    n = y.size
+    if n == 0:
+        return float(s2_init)
+    S0i = np.linalg.inv(np.asarray(Sigma_0, dtype=float))
+    XtX, Xty, yty = X.T @ X, X.T @ y, float(y @ y)
+    S0i_mu = S0i @ np.asarray(mu_0, dtype=float).ravel()
+
+    def objective(log_s2):
+        pen = 0.5 * weight * (log_s2 + s2_init * np.exp(-log_s2))
+        return _eb_neg_marginal_loglik(log_s2, XtX, Xty, yty, n, S0i, S0i_mu) + pen
+
+    hi = np.log(max(s2_init, yty / n, EB_SIGMA2_MIN)) + 5.0
+    res = minimize_scalar(objective, bounds=(np.log(EB_SIGMA2_MIN), hi), method="bounded")
+    s2 = float(np.exp(res.x))
+    return s2 if (np.isfinite(res.fun) and np.isfinite(s2) and s2 > 0) else float(s2_init)
+
+
+# ---------------------------------------------------------------------------
+# Stable region
+# ---------------------------------------------------------------------------
+def loop_gain_rows(th_sc, th_aa):
+    """Rows ``l_0, l_1`` with ``g^Y(a) = l_a^T theta^Y`` (a = 0 never, 1 always send).
+
+    ``th_sc`` (K, p_sc), ``th_aa`` (K, p_aa). Returns (K, 2, 4).
+    """
+    th_sc = np.atleast_2d(th_sc)
+    th_aa = np.atleast_2d(th_aa)
+    den_sc = 1.0 - th_sc[:, _SC_LAG]
+    den_aa = 1.0 - th_aa[:, _AA_LAG]
+    L = np.zeros((th_sc.shape[0], 2, 4))
+    L[:, :, _CAE_AR1_COL] = 1.0
+    for a in (0, 1):
+        L[:, a, _Y_SC] = (th_sc[:, _SC_Y] + a * th_sc[:, _SC_AY]) / den_sc
+        L[:, a, _Y_AA] = (
+            th_aa[:, _AA_Y] + a * (th_aa[:, _AA_A0Y] + th_aa[:, _AA_A1Y])
+        ) / den_aa
+    return L
+
+
+def stability_rows(th_sc, th_aa):
+    """The three bounded linear functions of ``theta^Y``. Returns (K, 3, 4).
+
+    Row 0 is the coefficient of last week's CAE (the filter propagates the
+    belief with it when the mediators are given); rows 1, 2 are the loop gains
+    under never and always sending (the mediators respond to the CAE).
+    """
+    lg = loop_gain_rows(th_sc, th_aa)
+    L = np.zeros((lg.shape[0], 3, 4))
+    L[:, 0, _CAE_AR1_COL] = 1.0
+    L[:, 1:, :] = lg
+    return L
+
+
+def in_stable_region(th_sc, th_aa, th_y, g_bar=G_BAR, tol=1e-9):
+    """Boolean (K,): lag coefficients, CAE coefficient and loop gains within ``g_bar``."""
+    th_sc, th_aa, th_y = map(np.atleast_2d, (th_sc, th_aa, th_y))
+    ok = (np.abs(th_sc[:, _SC_LAG]) <= g_bar + tol) & (np.abs(th_aa[:, _AA_LAG]) <= g_bar + tol)
+    L = stability_rows(th_sc, th_aa)
+    g = np.einsum("kaj,kj->ka", L, th_y)
+    return ok & np.all(np.abs(g) <= g_bar + tol, axis=1)
+
+
+def _constrain_coordinate(theta_u, A_inv, j, g_bar):
+    """Maximizer of the quadratic with coordinate ``j`` held in ``[-g, g]``."""
+    if abs(theta_u[j]) <= g_bar:
+        return theta_u, False
+    c = np.sign(theta_u[j]) * g_bar
+    return theta_u - A_inv[:, j] * (theta_u[j] - c) / A_inv[j, j], True
+
+
+def _constrain_linear(theta_u, A, A_inv, L, g_bar, tol=1e-9):
+    """Maximizer of the quadratic subject to ``|L theta| <= g`` (rows of ``L``).
+
+    The unrestricted maximizer is ``theta_u``; the objective is
+    ``-(theta - theta_u)^T A (theta - theta_u) / 2`` up to a constant. If
+    ``theta_u`` violates a bound, the solution has some rows of ``L`` at ``+g``
+    or ``-g``; each choice of rows and signs gives an equality-constrained
+    maximizer, and the feasible one closest to ``theta_u`` is the solution.
+    """
+    g = L @ theta_u
+    if np.all(np.abs(g) <= g_bar + tol):
+        return theta_u, False
+    r = L.shape[0]
+    best, best_cost = None, np.inf
+    for size in range(1, r + 1):
+        for rows in combinations(range(r), size):
+            Lr = L[list(rows)]
+            M = Lr @ A_inv @ Lr.T
+            if np.linalg.cond(M) > 1e10:
+                continue
+            MiL = np.linalg.solve(M, Lr)
+            for signs in product((-1.0, 1.0), repeat=size):
+                c = g_bar * np.asarray(signs)
+                theta = theta_u - A_inv @ (MiL.T @ (Lr @ theta_u - c))
+                if np.all(np.abs(L @ theta) <= g_bar + 1e-7):
+                    d = theta - theta_u
+                    cost = float(d @ A @ d)
+                    if cost < best_cost:
+                        best, best_cost = theta, cost
+    if best is None:                      # numerically degenerate: shrink towards 0
+        scale = g_bar / max(np.max(np.abs(g)), g_bar)
+        return theta_u * scale, True
+    return best, True
+
+
+def _truncated_std_normal(rng, lo, hi):
+    """Vectorized draw from N(0, 1) truncated to [lo, hi] (inverse CDF)."""
+    lo, hi = np.asarray(lo, dtype=float), np.asarray(hi, dtype=float)
+    flip = lo > 0                         # work in the lower tail for accuracy
+    a = np.where(flip, -hi, lo)
+    b = np.where(flip, -lo, hi)
+    pa, pb = ndtr(a), ndtr(b)
+    u = pa + rng.uniform(size=a.shape) * (pb - pa)
+    with np.errstate(divide="ignore"):
+        x = ndtri(u)
+    x = np.where(pb - pa > 0, x, b)       # no mass in double precision: nearest bound
+    x = np.clip(x, a, b)
+    return np.where(flip, -x, x)
+
+
+def _draw_coordinate_truncated(rng, mean, cov, j, g_bar):
+    """Draws from N(mean_k, cov_k) with coordinate ``j`` restricted to [-g, g].
+
+    ``mean`` (K, p), ``cov`` (K, p, p). Coordinate ``j`` is drawn from its
+    truncated marginal and the rest from the Gaussian conditional.
+    """
+    mean, cov = np.atleast_2d(mean), np.asarray(cov, dtype=float)
+    if cov.ndim == 2:
+        cov = np.broadcast_to(cov, (mean.shape[0],) + cov.shape)
+    C = np.linalg.cholesky(cov)
+    theta0 = mean + np.einsum("kij,kj->ki", C, rng.standard_normal(mean.shape))
+    sd = np.sqrt(cov[:, j, j])
+    r = mean[:, j] + sd * _truncated_std_normal(
+        rng, (-g_bar - mean[:, j]) / sd, (g_bar - mean[:, j]) / sd)
+    return theta0 + cov[:, :, j] * ((r - theta0[:, j]) / cov[:, j, j])[:, None]
+
+
+def _draw_linear_truncated(rng, mean, cov, L, g_bar, start=None):
+    """Draws from N(mean_k, cov_k) restricted to ``|L_k theta| <= g``.
+
+    ``mean`` (K, p), ``cov`` (K, p, p), ``L`` (K, r, p). Exact draws by
+    rejection; a member still without an accepted draw after
+    ``_REJECTION_ROUNDS`` rounds is drawn by a Gibbs sampler on the
+    standardized coordinates, started at ``start`` (a point in the region;
+    default: the point of the region closest to the mean).
+    """
+    mean, cov, L = np.atleast_2d(mean), np.asarray(cov, dtype=float), np.asarray(L, dtype=float)
+    if cov.ndim == 2:
+        cov = np.broadcast_to(cov, (mean.shape[0],) + cov.shape)
+    if L.ndim == 2:
+        L = np.broadcast_to(L, (mean.shape[0],) + L.shape)
+    K, p = mean.shape
+    C = np.linalg.cholesky(cov)
+    out = np.empty_like(mean)
+    todo = np.arange(K)
+    for _ in range(_REJECTION_ROUNDS):
+        if todo.size == 0:
+            return out
+        theta = mean[todo] + np.einsum("kij,kj->ki", C[todo], rng.standard_normal((todo.size, p)))
+        ok = np.all(np.abs(np.einsum("krj,kj->kr", L[todo], theta)) <= g_bar, axis=1)
+        out[todo[ok]] = theta[ok]
+        todo = todo[~ok]
+    if todo.size == 0:
+        return out
+    # Gibbs on z, theta = mean + C z: the bounds are  -g - c <= M z <= g - c.
+    M = np.einsum("krj,kji->kri", L[todo], C[todo])
+    c = np.einsum("krj,kj->kr", L[todo], mean[todo])
+    z = np.empty((todo.size, p))
+    for n, k in enumerate(todo):
+        if start is not None:
+            th0 = start[k]
+        else:
+            A = np.linalg.inv(cov[k])
+            th0, _ = _constrain_linear(mean[k], A, cov[k], L[k], g_bar)
+        th0 = mean[k] + (th0 - mean[k]) * (1.0 - 1e-9)
+        z[n] = np.linalg.solve(C[k], th0 - mean[k])
+    for _ in range(_GIBBS_SWEEPS):
+        for i in range(p):
+            rest = c + np.einsum("kri,ki->kr", M, z) - M[:, :, i] * z[:, [i]]
+            Mi = M[:, :, i]
+            free = np.abs(Mi) < 1e-12
+            Ms = np.where(free, 1.0, Mi)
+            b1, b2 = (-g_bar - rest) / Ms, (g_bar - rest) / Ms
+            lo = np.where(free, -np.inf, np.minimum(b1, b2)).max(axis=1)
+            hi = np.where(free, np.inf, np.maximum(b1, b2)).min(axis=1)
+            new = _truncated_std_normal(rng, np.minimum(lo, hi), np.maximum(lo, hi))
+            z[:, i] = np.where(lo <= hi, new, z[:, i])
+    out[todo] = mean[todo] + np.einsum("kij,kj->ki", C[todo], z)
+    return out
+
+
+# ---------------------------------------------------------------------------
+# One week of data
+# ---------------------------------------------------------------------------
+class WeekRecord:
+    """Recorded data of the pair ``(Y_j, Y_{j+1})``: week-``j`` mediators, survey ``j+1``."""
+
+    def __init__(self, pf_data, J, I, Y_next, tY_next):
+        X_sc, X_aa = (np.asarray(x, dtype=float) for x in pf_data["X_MY_base"])
+        D_sc, D_aa = (np.asarray(x, dtype=float) for x in pf_data["cae_delta_MY"])
+        z_sc, z_aa = (np.asarray(x, dtype=float).ravel() for x in pf_data["M_Y_obs"])
+        o_sc, o_aa = np.isfinite(z_sc), np.isfinite(z_aa)
+        # Observed rows only: x(y) = B + y D, response z.
+        self.B = {"SC": X_sc[o_sc], "AA": X_aa[o_aa]}
+        self.D = {"SC": D_sc[o_sc], "AA": D_aa[o_aa]}
+        self.z = {"SC": z_sc[o_sc], "AA": z_aa[o_aa]}
+        self.bY = np.asarray(pf_data["X_Y_base"], dtype=float).ravel()
+        self.dY = np.asarray(pf_data["cae_delta_Y"], dtype=float).ravel()
+        self.J = int(J)
+        self.I = int(I)
+        self.revealed = bool(self.J == 1 and self.I == 1 and Y_next is not None)
+        self.Y_next = float(Y_next) if self.revealed else np.nan
+        self.has_tY = bool(self.J == 1 and tY_next is not None and np.isfinite(float(tY_next)))
+        self.tY = float(tY_next) if self.has_tY else np.nan
+        # Cross-products used by the expected statistics (member-independent).
+        self.S = {}
+        for m in ("SC", "AA"):
+            B, D = self.B[m], self.D[m]
+            self.S[m] = (B.T @ B, B.T @ D + D.T @ B, D.T @ D)
+        b, d = self.bY, self.dY
+        self.SY = (np.outer(b, b), np.outer(b, d) + np.outer(d, b), np.outer(d, d))
+        # Perturbed responses of the online-EM members (set by the runtime).
+        self.z_pert = None
+        self.tY_pert = None
+        self.Y_star = None
+
+
+def filter_step(m, P, rec, th, s2, z=None, tY=None):
+    """One filter step for all members.
+
+    ``m, P`` (K,) are the moments of ``Y_j``; ``th`` holds (K, p) parameter
+    arrays for "SC", "AA", "Y", "tY"; ``s2`` the four noise variances. ``z``
+    optionally replaces the recorded mediator responses by (K, n) perturbed
+    ones, and ``tY`` the recorded short score by a (K,) perturbed one. An
+    observed full CAE is always used as recorded.
+
+    Returns a dict with the filtered moments of ``Y_j`` after the mediators
+    (``m1, P1``), the prediction (``a, v``), the smoothing gain ``G``, the
+    moments of ``Y_{j+1}`` (``mp, Pp``) and the pair moments
+    (``ms, Ps, cross``) of Eq. (kf-pair).
+    """
+    lam = np.zeros_like(m)
+    eta = np.zeros_like(m)
+    for name in ("SC", "AA"):
+        B, D = rec.B[name], rec.D[name]
+        if B.shape[0] == 0:
+            continue
+        c = th[name] @ B.T                      # (K, n)
+        h = th[name] @ D.T
+        resp = rec.z[name][None, :] if z is None else z[name]
+        lam += np.sum(h * h, axis=1) / s2[name]
+        eta += np.sum(h * (resp - c), axis=1) / s2[name]
+    den = 1.0 + P * lam
+    P1 = P / den
+    m1 = m + P * (eta - lam * m) / den
+
+    ar = th["Y"] @ rec.dY                       # coefficient of Y_j
+    a = th["Y"] @ rec.bY + ar * m1
+    v = ar * ar * P1 + s2["Y"]
+    G = ar * P1 / v
+
+    if rec.revealed:
+        mp = np.full_like(m, rec.Y_next)
+        Pp = np.zeros_like(m)
+    elif rec.has_tY:
+        c_t, d_t = th["tY"][:, 0], th["tY"][:, 1]
+        S = d_t * d_t * v + s2["tY"]
+        Gt = v * d_t / S
+        obs = rec.tY if tY is None else tY
+        mp = a + Gt * (obs - c_t - d_t * a)
+        Pp = np.maximum(v - Gt * Gt * S, 0.0)
+    else:
+        mp, Pp = a, v
+
+    ms = m1 + G * (mp - a)
+    Ps = np.maximum(P1 + G * G * (Pp - v), 0.0)
+    cross = ms * mp + G * Pp
+    return {"m1": m1, "P1": P1, "a": a, "v": v, "G": G,
+            "mp": mp, "Pp": Pp, "ms": ms, "Ps": Ps, "cross": cross}
+
+
+def week_statistics(rec, y_prev, q_prev, y_next, q_next, cross, z=None, tY=None, Y_resp=None):
+    """Regression statistics of one week for all members.
+
+    ``y_prev, q_prev`` are the first and second moments of ``Y_j`` (or a drawn
+    value and its square), ``y_next, q_next`` those of ``Y_{j+1}``, and
+    ``cross`` the moment of the product. ``Y_resp`` (K,) replaces the
+    transition response when the full CAE is observed (the perturbed
+    ``Y + delta`` of online EM). Returns ``(C, h)`` dicts of (K, p, p) and
+    (K, p) arrays.
+    """
+    K = y_prev.shape[0]
+    C, h = {}, {}
+    for name in ("SC", "AA"):
+        S0, S1, S2 = rec.S[name]
+        C[name] = (S0[None] + y_prev[:, None, None] * S1[None]
+                   + q_prev[:, None, None] * S2[None])
+        B, D = rec.B[name], rec.D[name]
+        resp = (np.broadcast_to(rec.z[name][None, :], (K, rec.z[name].size))
+                if z is None else z[name])
+        h[name] = resp @ B + y_prev[:, None] * (resp @ D)
+    S0, S1, S2 = rec.SY
+    C["Y"] = S0[None] + y_prev[:, None, None] * S1[None] + q_prev[:, None, None] * S2[None]
+    b, d = rec.bY, rec.dY
+    if rec.revealed:
+        resp = np.full(K, rec.Y_next) if Y_resp is None else Y_resp
+        h["Y"] = (b[None, :] + y_prev[:, None] * d[None, :]) * resp[:, None]
+    else:
+        h["Y"] = y_next[:, None] * b[None, :] + cross[:, None] * d[None, :]
+    C["tY"] = np.zeros((K, 2, 2))
+    h["tY"] = np.zeros((K, 2))
+    if rec.has_tY:
+        C["tY"][:, 0, 0] = 1.0
+        C["tY"][:, 0, 1] = C["tY"][:, 1, 0] = y_next
+        C["tY"][:, 1, 1] = q_next
+        obs = np.full(K, rec.tY) if tY is None else tY
+        h["tY"][:, 0] = obs
+        h["tY"][:, 1] = obs * y_next
+    return C, h
+
+
+# ---------------------------------------------------------------------------
+# Runtime
+# ---------------------------------------------------------------------------
+class EnsembleBeliefRuntime:
+    """Episode-level belief ensemble; drop-in for ``ParticleFilterRuntime``.
+
+    After ``update_standard(k, ...)`` the shared arrays ``b_hat_hist[:k+1]`` and
+    ``b_tilde_hist[:k+1]`` hold the recomputed summaries of weeks ``0..k`` (the
+    values RLSVI trains on); ``b_hat_online[k]`` keeps the value available when
+    week ``k`` was current. ``members_mean`` / ``members_sd`` (K, W) hold each
+    member's belief for the member-wise coupling with RLSVI.
+    """
+
+    MODELS = ("SC", "AA", "Y", "tY")
+
+    def __init__(self, agent, dataset, rng, method="em", K=100, g_bar=G_BAR):
+        if method not in BELIEF_METHODS:
+            raise ValueError(f"method must be one of {BELIEF_METHODS}, got {method!r}")
+        self.agent = agent
+        self.dataset = dataset
+        self.rng = rng
+        self.method = method
+        self.K = int(K)
+        self.W = int(agent.W)
+        self.g_bar = float(g_bar)
+        self.Y_1 = float(agent.Y_1)
+
+        self.nu0 = {
+            "SC": np.asarray(agent.nu_0_MY[0], dtype=float).ravel(),
+            "AA": np.asarray(agent.nu_0_MY[1], dtype=float).ravel(),
+            "Y": np.asarray(agent.nu_0_Y, dtype=float).ravel(),
+            "tY": np.asarray(agent.nu_0_tilde_Y, dtype=float).ravel(),
+        }
+        self.Gamma0 = {
+            "SC": np.asarray(agent.Gamma_0_MY[0], dtype=float),
+            "AA": np.asarray(agent.Gamma_0_MY[1], dtype=float),
+            "Y": np.asarray(agent.Gamma_0_Y, dtype=float),
+            "tY": np.asarray(agent.Gamma_0_tilde_Y, dtype=float),
+        }
+        self.Gamma0_inv = {m: np.linalg.inv(G) for m, G in self.Gamma0.items()}
+        s2_my = np.asarray(agent.sigma2_MY, dtype=float).ravel()
+        self.s2 = {"SC": float(s2_my[0]), "AA": float(s2_my[1]),
+                   "Y": float(agent.sigma2_Y), "tY": float(agent.sigma2_tilde_Y)}
+        self.s2_init = dict(self.s2)
+
+        # Prior draws in the stable region: prior centres (online EM) and the
+        # initial parameters (both methods).
+        self.xi = self._prior_draws()
+        self.theta = {m: self.xi[m].copy() for m in self.MODELS}
+        self.delta = np.zeros(self.K)            # CAE perturbation (online EM)
+        self.records: list[WeekRecord] = []
+
+        self.b_hat_hist = dataset.b_hat_hist
+        self.b_tilde_hist = dataset.b_tilde_hist
+        self.b_hat_hist[0] = self.Y_1
+        self.b_tilde_hist[0] = 0.0
+        self.b_hat_online = np.full(self.W, np.nan)
+        self.b_tilde_online = np.full(self.W, np.nan)
+        self.b_hat_online[0], self.b_tilde_online[0] = self.Y_1, 0.0
+        self.members_mean = np.full((self.K, self.W), np.nan)
+        self.members_sd = np.full((self.K, self.W), np.nan)
+        self.members_mean[:, 0], self.members_sd[:, 0] = self.Y_1, 0.0
+        self.sigma2_hist = np.full((self.W, 4), np.nan)
+        self.theta_mean_hist = {
+            m: np.full((self.W, self.nu0[m].size), np.nan) for m in self.MODELS
+        }
+        self.theta_sd_hist = {
+            m: np.full((self.W, self.nu0[m].size), np.nan) for m in self.MODELS
+        }
+        self.n_constrained = np.zeros((self.W, 3), dtype=int)   # SC, AA, Y per week
+        self._record_parameters(0)
+        dataset.pf_result = self.export()
+        dataset.belief_members = {"mean": self.members_mean, "sd": self.members_sd}
+
+    # -- initialization ------------------------------------------------------
+    def _prior_draws(self):
+        K = self.K
+        out = {m: np.empty((K, self.nu0[m].size)) for m in self.MODELS}
+        out["tY"] = self.rng.multivariate_normal(self.nu0["tY"], self.Gamma0["tY"], size=K)
+        todo = np.arange(K)
+        for _ in range(_PRIOR_REJECTION_TRIES):
+            if todo.size == 0:
+                break
+            for m in ("SC", "AA", "Y"):
+                out[m][todo] = self.rng.multivariate_normal(
+                    self.nu0[m], self.Gamma0[m], size=todo.size)
+            ok = in_stable_region(out["SC"][todo], out["AA"][todo], out["Y"][todo], self.g_bar)
+            todo = todo[~ok]
+        if todo.size:                            # rare: sequential truncated draws
+            n = todo.size
+            for m, lag in (("SC", _SC_LAG), ("AA", _AA_LAG)):
+                out[m][todo] = _draw_coordinate_truncated(
+                    self.rng, np.tile(self.nu0[m], (n, 1)), self.Gamma0[m], lag, self.g_bar)
+            out["Y"][todo] = _draw_linear_truncated(
+                self.rng, np.tile(self.nu0["Y"], (n, 1)), self.Gamma0["Y"],
+                stability_rows(out["SC"][todo], out["AA"][todo]), self.g_bar)
+        return out
+
+    # -- noise variances -----------------------------------------------------
+    def _update_noise_variances(self):
+        """Empirical-Bayes variances from the recorded data (Algorithm 5).
+
+        Only observed responses are used. In the regressors, an unobserved CAE
+        is replaced by its most recent belief mean. The initial value counts
+        as ``EB_PRIOR_WEIGHT`` responses (see ``noise_variance``).
+        """
+        n = len(self.records)
+        if n == 0:
+            return
+        ybar = np.asarray(self.b_hat_hist[:n + 1], dtype=float).copy()
+        newest = self.records[-1]
+        ybar[n] = newest.Y_next if newest.revealed else np.nan
+        X = {m: [] for m in self.MODELS}
+        y = {m: [] for m in self.MODELS}
+        for j, rec in enumerate(self.records):
+            for m in ("SC", "AA"):
+                if rec.z[m].size:
+                    X[m].append(rec.B[m] + ybar[j] * rec.D[m])
+                    y[m].append(rec.z[m])
+            if rec.revealed:                    # transition: observed full CAE
+                X["Y"].append((rec.bY + ybar[j] * rec.dY)[None, :])
+                y["Y"].append(np.array([rec.Y_next]))
+            if rec.has_tY and np.isfinite(ybar[j + 1]):
+                X["tY"].append(np.array([[1.0, ybar[j + 1]]]))
+                y["tY"].append(np.array([rec.tY]))
+        for m in self.MODELS:
+            if X[m]:
+                self.s2[m] = noise_variance(
+                    np.vstack(X[m]), np.concatenate(y[m]),
+                    self.nu0[m], self.Gamma0[m], self.s2_init[m])
+        # Keep the agent's copies in step (read by reward-design code).
+        self.agent.sigma2_MY = np.array([self.s2["SC"], self.s2["AA"]])
+        self.agent.sigma2_Y = self.s2["Y"]
+        self.agent.sigma2_tilde_Y = self.s2["tY"]
+
+    # -- online EM: perturbed data ------------------------------------------
+    def _perturb_newest(self, rec):
+        K, rng = self.K, self.rng
+        bar = {m: self.theta[m].mean(axis=0) for m in self.MODELS}
+        rec.z_pert = {}
+        for m in ("SC", "AA"):
+            n = rec.z[m].size
+            h = rec.D[m] @ bar[m]                 # sensitivity of each response to CAE
+            eps = rng.normal(0.0, np.sqrt(self.s2[m]), size=(K, n))
+            rec.z_pert[m] = rec.z[m][None, :] + self.delta[:, None] * h[None, :] + eps
+        ar_bar = float(bar["Y"] @ rec.dY)
+        delta_new = ar_bar * self.delta + rng.normal(0.0, np.sqrt(self.s2["Y"]), size=K)
+        if rec.has_tY:
+            shift = 0.0 if rec.revealed else bar["tY"][1] * delta_new
+            rec.tY_pert = rec.tY + shift + rng.normal(0.0, np.sqrt(self.s2["tY"]), size=K)
+        if rec.revealed:
+            rec.Y_star = rec.Y_next + delta_new
+            self.delta = np.zeros(K)              # restart at an observed full CAE
+        else:
+            self.delta = delta_new
+
+    # -- statistics over the whole history ------------------------------------
+    def _accumulate(self):
+        K = self.K
+        C = {m: np.zeros((K, self.nu0[m].size, self.nu0[m].size)) for m in self.MODELS}
+        h = {m: np.zeros((K, self.nu0[m].size)) for m in self.MODELS}
+        m = np.full(K, self.Y_1)
+        P = np.zeros(K)
+        em = self.method == "em"
+        s2 = {k: 2.0 * v for k, v in self.s2.items()} if em else self.s2
+        for rec in self.records:
+            out = filter_step(
+                m, P, rec, self.theta, s2,
+                z=rec.z_pert if em else None,
+                tY=rec.tY_pert if (em and rec.has_tY) else None,
+            )
+            if em:
+                Cw, hw = week_statistics(
+                    rec, out["ms"], out["ms"] ** 2 + out["Ps"],
+                    out["mp"], out["mp"] ** 2 + out["Pp"], out["cross"],
+                    z=rec.z_pert, tY=rec.tY_pert if rec.has_tY else None,
+                    Y_resp=rec.Y_star if rec.revealed else None,
+                )
+            else:
+                y_next = out["mp"] + np.sqrt(out["Pp"]) * self.rng.standard_normal(K)
+                var_prev = np.maximum(out["P1"] - out["G"] ** 2 * out["v"], 0.0)
+                y_prev = (out["m1"] + out["G"] * (y_next - out["a"])
+                          + np.sqrt(var_prev) * self.rng.standard_normal(K))
+                Cw, hw = week_statistics(
+                    rec, y_prev, y_prev ** 2, y_next, y_next ** 2, y_prev * y_next)
+            for name in self.MODELS:
+                C[name] += Cw[name]
+                h[name] += hw[name]
+            m, P = out["mp"], out["Pp"]
+        return C, h
+
+    # -- parameter update ------------------------------------------------------
+    def _update_parameters(self, k):
+        C, h = self._accumulate()
+        em = self.method == "em"
+        new = {}
+        for name in ("SC", "AA", "tY", "Y"):      # Y last: it needs SC and AA
+            s2 = self.s2[name]
+            G0i = self.Gamma0_inv[name]
+            A = G0i[None] + C[name] / s2
+            centre = self.xi[name] if em else np.broadcast_to(self.nu0[name], self.xi[name].shape)
+            rhs = centre @ G0i.T + h[name] / s2
+            theta_u = np.linalg.solve(A, rhs[..., None])[..., 0]
+            if name == "tY" and em:
+                new[name] = theta_u
+                continue
+            A_inv = np.linalg.inv(A)
+            A_inv = 0.5 * (A_inv + np.swapaxes(A_inv, 1, 2))
+            L = stability_rows(new["SC"], new["AA"]) if name == "Y" else None
+            lag = {"SC": _SC_LAG, "AA": _AA_LAG}.get(name)
+            if em:
+                out = theta_u.copy()
+                if name == "Y":
+                    bad = np.flatnonzero(np.any(
+                        np.abs(np.einsum("kaj,kj->ka", L, theta_u)) > self.g_bar, axis=1))
+                    for i in bad:
+                        out[i], _ = _constrain_linear(theta_u[i], A[i], A_inv[i], L[i], self.g_bar)
+                else:
+                    bad = np.flatnonzero(np.abs(theta_u[:, lag]) > self.g_bar)
+                    for i in bad:
+                        out[i], _ = _constrain_coordinate(theta_u[i], A_inv[i], lag, self.g_bar)
+                self.n_constrained[k, ("SC", "AA", "Y").index(name)] = bad.size
+            elif name == "tY":
+                Ch = np.linalg.cholesky(A_inv)
+                out = theta_u + np.einsum("kij,kj->ki", Ch, self.rng.standard_normal(theta_u.shape))
+            elif name == "Y":
+                out = _draw_linear_truncated(self.rng, theta_u, A_inv, L, self.g_bar)
+            else:
+                out = _draw_coordinate_truncated(self.rng, theta_u, A_inv, lag, self.g_bar)
+            new[name] = out
+        self.theta = new
+
+    # -- belief by refiltering -------------------------------------------------
+    def _refilter(self, k):
+        K = self.K
+        m = np.full(K, self.Y_1)
+        P = np.zeros(K)
+        self.members_mean[:, 0], self.members_sd[:, 0] = self.Y_1, 0.0
+        for j, rec in enumerate(self.records):
+            out = filter_step(m, P, rec, self.theta, self.s2)
+            m, P = out["mp"], out["Pp"]
+            self.members_mean[:, j + 1] = m
+            self.members_sd[:, j + 1] = np.sqrt(P)
+        n = len(self.records)
+        mean = self.members_mean[:, :n + 1].mean(axis=0)
+        var = (self.members_sd[:, :n + 1] ** 2
+               + (self.members_mean[:, :n + 1] - mean[None, :]) ** 2).mean(axis=0)
+        self.b_hat_hist[:n + 1] = mean
+        self.b_tilde_hist[:n + 1] = np.sqrt(np.maximum(var, 0.0))
+        self.b_hat_hist[0], self.b_tilde_hist[0] = self.Y_1, 0.0
+        for j, rec in enumerate(self.records):   # observed full CAE: exact
+            if rec.revealed:
+                self.b_hat_hist[j + 1], self.b_tilde_hist[j + 1] = rec.Y_next, 0.0
+        self.b_hat_online[k] = self.b_hat_hist[k]
+        self.b_tilde_online[k] = self.b_tilde_hist[k]
+
+    def _record_parameters(self, k):
+        self.sigma2_hist[k] = [self.s2[m] for m in self.MODELS]
+        for m in self.MODELS:
+            self.theta_mean_hist[m][k] = self.theta[m].mean(axis=0)
+            self.theta_sd_hist[m][k] = self.theta[m].std(axis=0)
+
+    # -- public ---------------------------------------------------------------
+    def update_standard(self, k, packet, I_w):
+        """Monday-night update of week ``k`` (week-``k-1`` mediators, survey ``k``)."""
+        k = int(k)
+        if k == 0:
+            self.dataset.pf_result = self.export()
+            return
+        if len(self.records) != k - 1:
+            raise RuntimeError(
+                f"belief update for week {k} out of order: {len(self.records)} weeks recorded")
+        J_w, Y_w, tY_w = outcome_from_packet(packet, I_w)
+        rec = WeekRecord(packet.pf_data, J_w, I_w, Y_w, tY_w)
+        self.records.append(rec)
+        if getattr(self.agent, "update_sigma2_online", True):
+            self._update_noise_variances()
+        if self.method == "em":
+            self._perturb_newest(rec)
+        self._update_parameters(k)
+        self._refilter(k)
+        self._record_parameters(k)
+        self.dataset.pf_result = self.export()
+
+    def export(self):
+        return {
+            "method": f"ensemble_{self.method}",
+            "K": self.K,
+            "b_hat": self.b_hat_hist,
+            "b_tilde": self.b_tilde_hist,
+            "b_hat_online": self.b_hat_online,
+            "b_tilde_online": self.b_tilde_online,
+            "members_mean": self.members_mean,
+            "members_sd": self.members_sd,
+            "sigma2": self.sigma2_hist,
+            "theta_mean": self.theta_mean_hist,
+            "theta_sd": self.theta_sd_hist,
+            "n_constrained": self.n_constrained,
+            "y_hat": None,
+            "v_hat": None,
+        }

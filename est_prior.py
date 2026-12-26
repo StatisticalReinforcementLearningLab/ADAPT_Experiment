@@ -761,8 +761,9 @@ def _build_antic_design(dat: pd.DataFrame) -> Tuple[np.ndarray, np.ndarray]:
         0 on the first day of each week (Monday), matching the PF's
         week-boundary lag clearing.
 
-    Walking-suggestion interactions are with ``E_w`` and last-week CAE only
-    (no weekend or 7-day summary action terms: active fraction, burden).
+    Regressors: intercept, yesterday's value, ``E_w``, last-week CAE, and for
+    each walking suggestion ``A * [1, E_w, last-week CAE]``. There are no
+    context covariates (7-day active fraction, weekend, recent burden).
 
     Like for fourSC, the per-particle CAE substitution does not change
     the regression population parameter, so actual ``caeAverageLastWeek_norm``
@@ -774,17 +775,8 @@ def _build_antic_design(dat: pd.DataFrame) -> Tuple[np.ndarray, np.ndarray]:
     n = len(dat_am)
     int_ = np.ones(n)
     antic_yest = _fill_nan(dat_am["anticipated_affect_yesterday_norm"].to_numpy())
-    act = _fill_nan(dat_am["active_status_fraction_7days"].to_numpy())
-    is_weekend = dat_am["is_weekend"].to_numpy()
     pu = _fill_nan(dat_am["perceived_utility_lastweek"].to_numpy())
     cae = _fill_nan(dat_am["CAE_avg_lastweek_norm"].to_numpy())
-    rb = _fill_nan(
-        dat_am[
-            "recent_burden_norm"
-            if "recent_burden_norm" in dat_am.columns
-            else "recentBurdenEma_norm"
-        ].to_numpy()
-    )
 
     # Per-day WS pair (rows of dat alternate AM, PM for each Date).
     WS_all = dat["WalkingSuggestion"].to_numpy().astype(float)
@@ -793,7 +785,7 @@ def _build_antic_design(dat: pd.DataFrame) -> Tuple[np.ndarray, np.ndarray]:
     ws_a = pair[:n, 1]
 
     X = np.column_stack([
-        int_, antic_yest, act, is_weekend, pu, cae, rb,
+        int_, antic_yest, pu, cae,
         ws_m, ws_a,
         ws_m * pu, ws_a * pu,
         ws_m * cae, ws_a * cae,

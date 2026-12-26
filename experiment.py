@@ -28,6 +28,8 @@ from activity_process import (
 )
 from ewm_utils import ewma_gamma, gamma_from_n
 import derived_covariates as dc
+from belief_ensemble import EnsembleBeliefRuntime
+from memberwise import COUPLINGS
 
 # parameters for EWM
 EWM_WINDOW = 7
@@ -1143,10 +1145,9 @@ class OnlineEnv:
         # ``needs_belief = False``; the fixed baselines use a faster dedicated
         # path in ``_run_fixed_policy_fast`` and normally do not enter here.
         needs_belief = getattr(agent, "needs_belief", True)
-        pf_runtime = (
-            ParticleFilterRuntime(agent, dataset, agent.rng)
-            if needs_belief else None
-        )
+        pf_runtime = make_belief_runtime(agent, dataset) if needs_belief else None
+        if needs_belief and hasattr(agent, "coupling"):
+            agent.coupling = COUPLING
         self._reset_episode_state()
 
         for k in range(self.nweek):
@@ -1764,14 +1765,10 @@ class OnlineEnv:
         base = self._step_idx(sim_w, d_w, 0)
         ws_m = float(self.action_all[base])
         ws_a = float(self.action_all[base + 1])
-        C = self._pf_context(base)
         return build_antic_features(
             dailyAnticipatedAffectYesterday=self.logDailyAnticipatedAffectYesterday[d_global],
-            activeDaysLast7Days=C["active_days"],
-            isWeekend=self._calendar_is_weekend(d_w),
             perceivedUtility=self._agent_E_w(sim_w),
             caeAverageLastWeek=0.0,
-            activitySuggestionsSentLast7Days=C["suggestions"],
             ws_morning=ws_m,
             ws_afternoon=ws_a,
             pu=self._agent_E_w(sim_w),
@@ -1915,17 +1912,14 @@ P_MY_FOURSC = int(
         stepCountNext4HourLag1=0.0,
     ).shape[0]
 )
-# Antic PF design matches env main effects but drops A0/A1 interactions
-# with weekend and 7-day active fraction. Dimension is taken from the PF
-# feature builder (may differ from env P_ANTIC).
+# Anticipated-affect working model: no context covariates (7-day active
+# fraction, weekend, recent burden). Dimension is taken from the feature
+# builder (differs from env P_ANTIC).
 P_MY_ANTIC = int(
     build_antic_features(
         dailyAnticipatedAffectYesterday=0.0,
-        activeDaysLast7Days=0.0,
-        isWeekend=0.0,
         perceivedUtility=0.0,
         caeAverageLastWeek=0.0,
-        activitySuggestionsSentLast7Days=0.0,
         ws_morning=0.0,
         ws_afternoon=0.0,
     ).shape[0]
@@ -2002,7 +1996,34 @@ TARGET_C     = 1
 # Default action probability is the ensemble fraction
 # (ADAPR_ENSEMBLE_ACTION=fraction). Softmax is ADAPR_ENSEMBLE_ACTION=softmax.
 J_PARTICLES  = 50
-B_ENSEMBLES  = 50
+B_ENSEMBLES  = 100
+# Belief-state estimator (ADAPR_BELIEF):
+#   ensemble_em        ensemble of K members, online EM parameter update (default)
+#   ensemble_sampling  the same ensemble with the sampling parameter update
+#   pf                 the earlier particle filter (J_PARTICLES particles)
+# The belief ensemble has as many members as the RLSVI ensemble (K = B).
+BELIEF_METHODS = ("ensemble_em", "ensemble_sampling", "pf")
+BELIEF_METHOD = str(os.getenv("ADAPR_BELIEF", "ensemble_em")).strip().lower()
+if BELIEF_METHOD not in BELIEF_METHODS:
+    raise ValueError(f"ADAPR_BELIEF must be one of {BELIEF_METHODS}, got {BELIEF_METHOD!r}")
+K_BELIEF = B_ENSEMBLES
+# How the belief ensemble is passed to RLSVI (ADAPR_COUPLING):
+#   plugin      all RLSVI members use the mixture summaries (default)
+#   memberwise  RLSVI member k uses belief member k (needs an ensemble method)
+COUPLING = str(os.getenv("ADAPR_COUPLING", "plugin")).strip().lower()
+if COUPLING not in COUPLINGS:
+    raise ValueError(f"ADAPR_COUPLING must be one of {COUPLINGS}, got {COUPLING!r}")
+if COUPLING == "memberwise" and BELIEF_METHOD == "pf":
+    raise ValueError("ADAPR_COUPLING=memberwise needs ADAPR_BELIEF=ensemble_em or ensemble_sampling")
+
+
+def make_belief_runtime(agent, dataset):
+    """Belief-state runtime for one episode, chosen by ``ADAPR_BELIEF``."""
+    if BELIEF_METHOD == "pf":
+        return ParticleFilterRuntime(agent, dataset, agent.rng)
+    return EnsembleBeliefRuntime(
+        agent, dataset, agent.rng,
+        method=BELIEF_METHOD.removeprefix("ensemble_"), K=K_BELIEF)
 DEFAULT_NWEEK = 36
 
 
@@ -2085,6 +2106,13 @@ _LEGACY_ANTIC_DROPPED = {
     "A0_morning_by_recent_burden": 13,
     "A1_afternoon_by_recent_burden": 14,
 }
+# Context covariates removed from the anticipated-affect model (13 -> 10).
+# Positions are those of the 13- and 15-column designs.
+_LEGACY13_ANTIC_DROPPED = {
+    "active_status_fraction_7days": 2,
+    "is_weekend": 3,
+    "recent_burden": 6,
+}
 
 
 def _marginalize_legacy_prior(nu, Gamma, dropped, new_dim, label):
@@ -2103,8 +2131,12 @@ def _coerce_pf_antic_prior(nu, Gamma, *, label="antic"):
     Gamma = np.asarray(Gamma, dtype=float)
     if nu.size == P_MY_ANTIC:
         return nu, Gamma
-    if nu.size == P_MY_ANTIC + len(_LEGACY_ANTIC_DROPPED):
-        return _marginalize_legacy_prior(nu, Gamma, _LEGACY_ANTIC_DROPPED, P_MY_ANTIC, label)
+    n13 = P_MY_ANTIC + len(_LEGACY13_ANTIC_DROPPED)
+    if nu.size == n13:
+        return _marginalize_legacy_prior(nu, Gamma, _LEGACY13_ANTIC_DROPPED, P_MY_ANTIC, label)
+    if nu.size == n13 + len(_LEGACY_ANTIC_DROPPED):
+        dropped = {**_LEGACY13_ANTIC_DROPPED, **_LEGACY_ANTIC_DROPPED}
+        return _marginalize_legacy_prior(nu, Gamma, dropped, P_MY_ANTIC, label)
     raise ValueError(f"PF {label} prior dim {nu.size} incompatible with {P_MY_ANTIC}")
 
 
@@ -3997,6 +4029,9 @@ if __name__ == "__main__":
             "softmax_tau":    SOFTMAX_TAU,
             "J_particles":    J_PARTICLES,
             "B_ensembles":    B_ENSEMBLES,
+            "belief_method":  BELIEF_METHOD,
+            "K_belief":       K_BELIEF,
+            "coupling":       COUPLING,
             "target_update_C": TARGET_C,
             "save_mode":      save_mode,
             "trajectory_reference_algo": TRAJECTORY_REFERENCE_ALGO,

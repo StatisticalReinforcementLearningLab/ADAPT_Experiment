@@ -1665,14 +1665,15 @@ PF_THETA_FOURSC_NAMES = [
     "Ah*decisionTimeSlot",
 ]
 
+# The anticipated-affect working model has no context covariates: the 7-day
+# active fraction, the weekend indicator and the recent burden were dropped
+# (their MRT coefficients are small next to those of yesterday's value and of
+# last week's CAE).
 PF_THETA_ANTIC_NAMES = [
     "intercept",
     "anticipated_affect_yesterday",
-    "active_status_fraction_7days",
-    "is_weekend",
     "perceived_utility_lastweek",
     "CAE_avg_lastweek",
-    "recent_burden",
     "A0_morning",
     "A1_afternoon",
     "A0_morning_by_perceived_utility_lastweek",
@@ -1815,51 +1816,40 @@ def antic_cae_delta(x):
 def build_antic_features(
     *,
     dailyAnticipatedAffectYesterday,
-    activeDaysLast7Days=None,
-    isWeekend,
     perceivedUtility,
     caeAverageLastWeek,
-    activitySuggestionsSentLast7Days,
     ws_morning,
     ws_afternoon,
     pu=None,
     cae=None,
+    activeDaysLast7Days=None,
+    isWeekend=None,
+    activitySuggestionsSentLast7Days=None,
     activityStatusToday=None,
 ):
-    r"""PF anticipated-affect feature vector.
+    r"""Feature vector of the anticipated-affect working model.
 
-    Same main effects as ``vani_env.gen_antic_mean``, but walking-suggestion
-    interactions are only with \(E_w\) and last-week CAE (no weekend or
-    7-day summary action terms: active fraction, recent burden).
+    ``[1, yesterday's value, E_w, last-week CAE]`` and, for each of the two
+    walking suggestions of the day, ``A * [1, E_w, last-week CAE]``.
 
-    Pass ``cae=0.0`` for PF base rows; per-particle CAE is added via
-    :func:`build_pf_data`.  ``pu`` / ``cae`` override ``perceivedUtility`` /
-    ``caeAverageLastWeek`` when supplied.
+    Pass ``cae=0.0`` for base rows; the CAE is added via :func:`build_pf_data`.
+    ``pu`` / ``cae`` override ``perceivedUtility`` / ``caeAverageLastWeek``
+    when supplied.
 
-    ``activityStatusToday`` is accepted only as a deprecated alias for
-    ``activeDaysLast7Days``.
+    ``activeDaysLast7Days``, ``isWeekend``, ``activitySuggestionsSentLast7Days``
+    and ``activityStatusToday`` are no longer regressors; they are accepted
+    and ignored so older callers keep working.
     """
     _pu = float(perceivedUtility) if pu is None else float(pu)
     _cae = float(caeAverageLastWeek) if cae is None else float(cae)
-    if activeDaysLast7Days is None and activityStatusToday is None:
-        raise TypeError("build_antic_features requires activeDaysLast7Days")
-    if activityStatusToday is not None and activeDaysLast7Days is None:
-        act = float(activityStatusToday)
-    else:
-        act = float(activeDaysLast7Days)
-    is_weekend = float(isWeekend)
-    rb = float(activitySuggestionsSentLast7Days)
     ws_morning = float(ws_morning)
     ws_afternoon = float(ws_afternoon)
     x = np.array(
         [
             1.0,
             float(dailyAnticipatedAffectYesterday),
-            act,
-            is_weekend,
             _pu,
             _cae,
-            rb,
             ws_morning,
             ws_afternoon,
             ws_morning * _pu,
