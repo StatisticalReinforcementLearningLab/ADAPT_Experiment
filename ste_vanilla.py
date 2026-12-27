@@ -384,6 +384,11 @@ def build_ste_state_vector(oenv: OnlineEnv, k: int, d: int, t: int) -> np.ndarra
     window, so measurement uncertainty is no longer a constant zero.
     """
     st = make_state(oenv.get_context(k, d, t))
+    # The frozen policy's own five-entry context (the RLSVI context is shorter).
+    st["C"] = oenv.ste_context_vector(k, d, t)
+    # ... and its own perceived-utility approximation (frozen coefficients).
+    e_ste = oenv.E_known_ste_all[k] if 0 <= k < oenv.nweek else np.nan
+    st["E_w"] = float(e_ste) if np.isfinite(e_ste) else 0.0
     b_hat = known_weekly_cae(oenv, k)
     phi = build_ste_phi_state(st, d, t, b_hat=b_hat, b_tilde=0.0)
     if int(phi.size) != STE_OBS_DIM + 1:

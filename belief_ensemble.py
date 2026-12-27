@@ -18,14 +18,15 @@ responses of week ``k-1`` and the weekly survey labelled ``k``. Each member
                    parameters and doubled noise variances, and uses the
                    one-step pair distribution of every week (no backward
                    smoothing). The M-step is a penalized regression.
-   ``"sampling"``  the same filter on the recorded data; each week's pair of
-                   CAE values is drawn from the same pair distribution, and the
+   ``"sampling"``  the same filter on the recorded data; a CAE trajectory is
+                   drawn by forward filtering backward sampling, and the
                    parameters are drawn from their Gaussian conditional
                    distribution;
 
    both restricted to the stable region (bounded lag coefficients of the two
    mediator models, bounded coefficient of last week's CAE, and bounded CAE
-   loop gain);
+   loop gain over all within-week action sequences, with the mediator
+   derivatives propagated within the week from zero on Monday);
 
 2. refilters the recorded data of all weeks with the new parameters. This
    gives the belief about every week ``w' <= k`` given the data up to its own
@@ -39,8 +40,6 @@ Notation follows ``docs/adapt_doc_edits_20261224/adapt_doc_edits.tex``
 """
 from __future__ import annotations
 
-from itertools import combinations, product
-
 import numpy as np
 from scipy.special import ndtr, ndtri
 
@@ -49,6 +48,7 @@ from scipy.optimize import minimize_scalar
 from algorithm_helpers import (
     EB_SIGMA2_MIN,
     PF_THETA_ANTIC_NAMES,
+    pf_cae_slot_weights,
     PF_THETA_FOURSC_NAMES,
     _CAE_AR1_COL,
     _eb_neg_marginal_loglik,
@@ -110,46 +110,97 @@ def noise_variance(X, y, mu_0, Sigma_0, s2_init, weight=EB_PRIOR_WEIGHT):
 # ---------------------------------------------------------------------------
 # Stable region
 # ---------------------------------------------------------------------------
-def loop_gain_rows(th_sc, th_aa):
-    """Rows ``l_0, l_1`` with ``g^Y(a) = l_a^T theta^Y`` (a = 0 never, 1 always send).
+def _ewma_weights():
+    """Normalized EWMA weights of the 12 step counts and 6 affect responses of a week."""
+    w_f, w_a = pf_cae_slot_weights()
+    w_f = np.asarray(w_f, dtype=float).ravel()          # slots in (d, t) order
+    w_a = np.asarray(w_a, dtype=float).ravel()
+    return w_f / w_f.sum(), w_a / w_a.sum()
 
-    ``th_sc`` (K, p_sc), ``th_aa`` (K, p_aa). Returns (K, 2, 4).
+
+_W_SC, _W_AA = _ewma_weights()
+_N_SC, _N_AA = _W_SC.size, _W_AA.size                  # 12, 6
+_ROT = 1e-7                                             # direction offset for vertices
+
+
+def _propagation_weights(r, w):
+    """``c_i = sum_{k>=i} w_k r^{k-i}``: effect of a unit CAE coefficient at response ``i``.
+
+    The derivative of response ``k`` with respect to CAE is
+    ``h_k = r h_{k-1} + beta_k`` with ``h_0 = 0``, so the EWMA derivative is
+    ``D = sum_k w_k h_k = sum_i c_i beta_i``. ``r`` (K,), ``w`` (n,). Returns (K, n).
     """
-    th_sc = np.atleast_2d(th_sc)
-    th_aa = np.atleast_2d(th_aa)
-    den_sc = 1.0 - th_sc[:, _SC_LAG]
-    den_aa = 1.0 - th_aa[:, _AA_LAG]
-    L = np.zeros((th_sc.shape[0], 2, 4))
-    L[:, :, _CAE_AR1_COL] = 1.0
-    for a in (0, 1):
-        L[:, a, _Y_SC] = (th_sc[:, _SC_Y] + a * th_sc[:, _SC_AY]) / den_sc
-        L[:, a, _Y_AA] = (
-            th_aa[:, _AA_Y] + a * (th_aa[:, _AA_A0Y] + th_aa[:, _AA_A1Y])
-        ) / den_aa
-    return L
+    n = w.size
+    k = np.arange(n)
+    expo = k[:, None] - k[None, :]                      # k - i
+    mask = expo >= 0
+    pw = np.where(mask[None], np.asarray(r, dtype=float)[:, None, None] ** np.maximum(expo, 0)[None], 0.0)
+    return np.einsum("k,bki->bi", w, pw)
+
+
+def ewma_derivative_parts(th_sc, th_aa):
+    """``D(a) = D_0 + sum_s a_s g_s`` for the two mediator EWMAs (document, Eq. ewma-derivative).
+
+    Returns ``D0`` (K, 2) and the generators ``G`` (K, 12, 2) of the 12 decision
+    times, in (d, t) order. Column 0 is the step-count EWMA, column 1 the
+    anticipated-affect EWMA. Assumes no missing mediators.
+    """
+    th_sc, th_aa = np.atleast_2d(th_sc), np.atleast_2d(th_aa)
+    c_sc = _propagation_weights(th_sc[:, _SC_LAG], _W_SC)          # (K, 12)
+    c_aa = _propagation_weights(th_aa[:, _AA_LAG], _W_AA)          # (K, 6)
+    D0 = np.column_stack([th_sc[:, _SC_Y] * c_sc.sum(1), th_aa[:, _AA_Y] * c_aa.sum(1)])
+    G = np.zeros((th_sc.shape[0], _N_SC, 2))
+    G[:, :, 0] = th_sc[:, [_SC_AY]] * c_sc
+    G[:, 0::2, 1] = th_aa[:, [_AA_A0Y]] * c_aa                     # morning slots
+    G[:, 1::2, 1] = th_aa[:, [_AA_A1Y]] * c_aa                     # afternoon slots
+    return D0, G
+
+
+def loop_gain_range(th_sc, th_aa, th_y):
+    """Minimum and maximum of ``g^Y(a)`` over all action sequences ``a`` in {0,1}^12."""
+    th_y = np.atleast_2d(th_y)
+    D0, G = ewma_derivative_parts(th_sc, th_aa)
+    coef = th_y[:, [_Y_SC, _Y_AA]]                                   # (K, 2)
+    g0 = th_y[:, _CAE_AR1_COL] + np.einsum("kj,kj->k", D0, coef)
+    c = np.einsum("ksj,kj->ks", G, coef)
+    return g0 + np.minimum(c, 0).sum(1), g0 + np.maximum(c, 0).sum(1)
 
 
 def stability_rows(th_sc, th_aa):
-    """The three bounded linear functions of ``theta^Y``. Returns (K, 3, 4).
+    """Rows ``l`` of the linear constraints ``|l^T theta^Y| <= g_bar``. Returns (K, R, 4).
 
-    Row 0 is the coefficient of last week's CAE (the filter propagates the
-    belief with it when the mediators are given); rows 1, 2 are the loop gains
-    under never and always sending (the mediators respond to the CAE).
+    Row 0 is ``l_* = (0, 1, 0, 0)`` (coefficient of last week's CAE). The other
+    rows are ``(0, 1, D^SC, D^AA)`` at the vertices of the polygon
+    ``{(D^SC(a), D^AA(a)) : a in {0,1}^12}``; a linear function attains its
+    extremes over all action sequences at these vertices. The polygon is a
+    zonotope; its vertices are found from directions next to the normals of
+    the generators (duplicates are kept; they do not change the region).
     """
-    lg = loop_gain_rows(th_sc, th_aa)
-    L = np.zeros((lg.shape[0], 3, 4))
-    L[:, 0, _CAE_AR1_COL] = 1.0
-    L[:, 1:, :] = lg
+    D0, G = ewma_derivative_parts(th_sc, th_aa)
+    K = G.shape[0]
+    normals = np.stack([-G[:, :, 1], G[:, :, 0]], axis=-1)          # (K, 12, 2)
+    cos, sin = np.cos(_ROT), np.sin(_ROT)
+    rot_p = np.stack([normals[..., 0] * cos - normals[..., 1] * sin,
+                      normals[..., 0] * sin + normals[..., 1] * cos], axis=-1)
+    rot_m = np.stack([normals[..., 0] * cos + normals[..., 1] * sin,
+                      -normals[..., 0] * sin + normals[..., 1] * cos], axis=-1)
+    U = np.concatenate([rot_p, rot_m, -rot_p, -rot_m], axis=1)       # (K, 48, 2)
+    take = (np.einsum("kuj,ksj->kus", U, G) > 0).astype(float)       # (K, 48, 12)
+    V = D0[:, None, :] + np.einsum("kus,ksj->kuj", take, G)          # (K, 48, 2)
+    L = np.zeros((K, 1 + V.shape[1], 4))
+    L[:, :, _CAE_AR1_COL] = 1.0
+    L[:, 1:, _Y_SC] = V[:, :, 0]
+    L[:, 1:, _Y_AA] = V[:, :, 1]
     return L
 
 
 def in_stable_region(th_sc, th_aa, th_y, g_bar=G_BAR, tol=1e-9):
-    """Boolean (K,): lag coefficients, CAE coefficient and loop gains within ``g_bar``."""
+    """Boolean (K,): the region of Eq. (stable-region) in the document."""
     th_sc, th_aa, th_y = map(np.atleast_2d, (th_sc, th_aa, th_y))
     ok = (np.abs(th_sc[:, _SC_LAG]) <= g_bar + tol) & (np.abs(th_aa[:, _AA_LAG]) <= g_bar + tol)
-    L = stability_rows(th_sc, th_aa)
-    g = np.einsum("kaj,kj->ka", L, th_y)
-    return ok & np.all(np.abs(g) <= g_bar + tol, axis=1)
+    ok &= np.abs(th_y[:, _CAE_AR1_COL]) <= g_bar + tol
+    gmin, gmax = loop_gain_range(th_sc, th_aa, th_y)
+    return ok & (gmax <= g_bar + tol) & (gmin >= -g_bar - tol)
 
 
 def _constrain_coordinate(theta_u, A_inv, j, g_bar):
@@ -160,39 +211,54 @@ def _constrain_coordinate(theta_u, A_inv, j, g_bar):
     return theta_u - A_inv[:, j] * (theta_u[j] - c) / A_inv[j, j], True
 
 
-def _constrain_linear(theta_u, A, A_inv, L, g_bar, tol=1e-9):
-    """Maximizer of the quadratic subject to ``|L theta| <= g`` (rows of ``L``).
+def _unique_rows(L, decimals=12):
+    _, idx = np.unique(np.round(L, decimals), axis=0, return_index=True)
+    return L[np.sort(idx)]
 
-    The unrestricted maximizer is ``theta_u``; the objective is
-    ``-(theta - theta_u)^T A (theta - theta_u) / 2`` up to a constant. If
-    ``theta_u`` violates a bound, the solution has some rows of ``L`` at ``+g``
-    or ``-g``; each choice of rows and signs gives an equality-constrained
-    maximizer, and the feasible one closest to ``theta_u`` is the solution.
+
+def _constrain_linear(theta_u, A, A_inv, L, g_bar, tol=1e-9, max_iter=200):
+    """Minimizer of ``(theta - theta_u)^T A (theta - theta_u)`` s.t. ``|L theta| <= g``.
+
+    Primal active-set method for a strictly convex QP, started at the feasible
+    point ``theta = 0`` (every bound is symmetric around 0). ``A_inv`` is not
+    used (kept for the call signature). Returns ``(theta, constrained)``.
     """
-    g = L @ theta_u
-    if np.all(np.abs(g) <= g_bar + tol):
+    if np.all(np.abs(L @ theta_u) <= g_bar + tol):
         return theta_u, False
-    r = L.shape[0]
-    best, best_cost = None, np.inf
-    for size in range(1, r + 1):
-        for rows in combinations(range(r), size):
-            Lr = L[list(rows)]
-            M = Lr @ A_inv @ Lr.T
-            if np.linalg.cond(M) > 1e10:
+    L = _unique_rows(L)
+    Gm = np.vstack([L, -L])                       # one-sided: Gm theta <= g_bar
+    h = np.full(Gm.shape[0], g_bar)
+    p = theta_u.size
+    x = np.zeros(p)
+    work = []
+    for _ in range(max_iter):
+        grad = A @ (x - theta_u)
+        if work:
+            Gw = Gm[work]
+            KKT = np.block([[A, Gw.T], [Gw, np.zeros((len(work), len(work)))]])
+            rhs = np.concatenate([-grad, np.zeros(len(work))])
+            sol = np.linalg.lstsq(KKT, rhs, rcond=None)[0]
+            step, lam = sol[:p], sol[p:]
+        else:
+            step, lam = np.linalg.solve(A, -grad), np.zeros(0)
+        if np.linalg.norm(step) <= 1e-12 * (1.0 + np.linalg.norm(x)):
+            if lam.size == 0 or lam.min() >= -1e-10:
+                return x, True
+            work.pop(int(np.argmin(lam)))
+            continue
+        alpha, block = 1.0, None
+        for i in range(Gm.shape[0]):
+            if i in work:
                 continue
-            MiL = np.linalg.solve(M, Lr)
-            for signs in product((-1.0, 1.0), repeat=size):
-                c = g_bar * np.asarray(signs)
-                theta = theta_u - A_inv @ (MiL.T @ (Lr @ theta_u - c))
-                if np.all(np.abs(L @ theta) <= g_bar + 1e-7):
-                    d = theta - theta_u
-                    cost = float(d @ A @ d)
-                    if cost < best_cost:
-                        best, best_cost = theta, cost
-    if best is None:                      # numerically degenerate: shrink towards 0
-        scale = g_bar / max(np.max(np.abs(g)), g_bar)
-        return theta_u * scale, True
-    return best, True
+            gp = Gm[i] @ step
+            if gp > 1e-14:
+                a_i = (h[i] - Gm[i] @ x) / gp
+                if a_i < alpha:
+                    alpha, block = max(a_i, 0.0), i
+        x = x + alpha * step
+        if block is not None:
+            work.append(block)
+    return x, True
 
 
 def _truncated_std_normal(rng, lo, hi):
@@ -569,6 +635,13 @@ class EnsembleBeliefRuntime:
 
     # -- statistics over the whole history ------------------------------------
     def _accumulate(self):
+        """Regression statistics over the whole history (Eq. stats).
+
+        Online EM: expectations under the one-step pair distributions of the
+        filter run on the perturbed data with doubled variances. Sampling: one
+        CAE trajectory per member drawn by forward filtering backward sampling
+        (FFBS) on the recorded data.
+        """
         K = self.K
         C = {m: np.zeros((K, self.nu0[m].size, self.nu0[m].size)) for m in self.MODELS}
         h = {m: np.zeros((K, self.nu0[m].size)) for m in self.MODELS}
@@ -576,6 +649,7 @@ class EnsembleBeliefRuntime:
         P = np.zeros(K)
         em = self.method == "em"
         s2 = {k: 2.0 * v for k, v in self.s2.items()} if em else self.s2
+        outs = []
         for rec in self.records:
             out = filter_step(
                 m, P, rec, self.theta, s2,
@@ -589,17 +663,28 @@ class EnsembleBeliefRuntime:
                     z=rec.z_pert, tY=rec.tY_pert if rec.has_tY else None,
                     Y_resp=rec.Y_star if rec.revealed else None,
                 )
+                for name in self.MODELS:
+                    C[name] += Cw[name]
+                    h[name] += hw[name]
             else:
-                y_next = out["mp"] + np.sqrt(out["Pp"]) * self.rng.standard_normal(K)
-                var_prev = np.maximum(out["P1"] - out["G"] ** 2 * out["v"], 0.0)
-                y_prev = (out["m1"] + out["G"] * (y_next - out["a"])
-                          + np.sqrt(var_prev) * self.rng.standard_normal(K))
-                Cw, hw = week_statistics(
-                    rec, y_prev, y_prev ** 2, y_next, y_next ** 2, y_prev * y_next)
+                outs.append(out)
+            m, P = out["mp"], out["Pp"]
+        if em:
+            return C, h
+        # FFBS: Y_n ~ N(m_n, P_n); then Y_j | Y_{j+1} ~ N(m_j^+ + G_j (Y_{j+1} - a_{j+1}),
+        # P_j^+ - G_j^2 v_{j+1}) for j = n-1, ..., 0. Observed full CAEs have P = 0.
+        n = len(outs)
+        Y = np.empty((n + 1, K))
+        Y[n] = outs[-1]["mp"] + np.sqrt(outs[-1]["Pp"]) * self.rng.standard_normal(K)
+        for j in range(n - 1, -1, -1):
+            o = outs[j]
+            var = np.maximum(o["P1"] - o["G"] ** 2 * o["v"], 0.0)
+            Y[j] = o["m1"] + o["G"] * (Y[j + 1] - o["a"]) + np.sqrt(var) * self.rng.standard_normal(K)
+        for j, rec in enumerate(self.records):
+            Cw, hw = week_statistics(rec, Y[j], Y[j] ** 2, Y[j + 1], Y[j + 1] ** 2, Y[j] * Y[j + 1])
             for name in self.MODELS:
                 C[name] += Cw[name]
                 h[name] += hw[name]
-            m, P = out["mp"], out["Pp"]
         return C, h
 
     # -- parameter update ------------------------------------------------------

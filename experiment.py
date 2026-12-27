@@ -87,32 +87,98 @@ def _seeded_ewm(generated, base, window=EWM_WINDOW):
     return dc.seeded_last_ewma(generated, base, window)
 
 
+# Perceived-utility coefficients of the frozen STE policy (in the params dir).
+STE_FROZEN_EW_COEFS = "ste_frozen_Ew_coefs.json"
+
+# Context of the frozen STE policy, in its order.
+STE_CONTEXT_COLUMNS = ("yesterday_steps", "prior2h", "active_days", "suggestions", "interact")
+
+# Imputation rule of each agent-visible context column (see OnlineContextFill).
+CONTEXT_IMPUTATION = {
+    "yesterday_steps": "day_mean_7",    # mean over the previous 7 days
+    "prior2h": "slot_mean_7",           # mean at the same slot over the previous 7 days
+    "interact": "last",                 # 7-day summary: last observed value
+    "active_days": "last",              # 7-day summaries kept for logs only
+    "suggestions": "last",
+}
+CONTEXT_IMPUTATION_DAYS = 7
+
+
 class OnlineContextFill:
-    """Causal fill for one episode's agent-visible context columns.
+    """Causal imputation of the agent-visible context, one episode at a time.
 
-    A finite value is kept and then added to that column's running sum.
-    A non-finite value is the mean of finite values strictly earlier in
-    this episode. An imputed value is not an observation. ``reset`` at each
-    episode. A repeat read of the same ``(column, time)`` does not count twice.
+    ``apply(column, value, time)`` returns ``value`` if it is finite (an
+    observation) and otherwise an imputed value computed from earlier
+    observations of the same column only (imputed values are never used as
+    observations). ``time`` is the decision-time index; day = time //
+    ``slots_per_day`` and slot = time % ``slots_per_day``. Rules
+    (``CONTEXT_IMPUTATION``):
 
-    There is no external fallback: every column starts from the
-    participant's study-entry value (first panel row, a pre-study
-    observation), so a column is finite at its first read. A missing value
-    before any finite one is a bug and raises.
+    * ``day_mean_7``  -- mean of the column's observed values on the previous
+      7 days (one value per day);
+    * ``slot_mean_7`` -- mean of its observed values at the same decision slot
+      on the previous 7 days;
+    * ``last``        -- the most recent observed value;
+    * ``mean_all``    -- mean of all earlier observed values (the rule used
+      before; kept for the frozen STE policy's context, see
+      ``OnlineEnv.ste_context_vector``).
+
+    If the previous 7 days have no observation, the most recent observed value
+    is used. Every column starts from the participant's study-entry value, so
+    a column is finite at its first read; a missing value before any
+    observation is a bug and raises. A repeat read of the same
+    ``(column, time)`` returns the first result.
     """
 
-    def __init__(self, columns):
+    def __init__(self, columns, rules=None, slots_per_day=2, window_days=CONTEXT_IMPUTATION_DAYS):
         self.columns = tuple(str(c) for c in columns)
+        rules = dict(CONTEXT_IMPUTATION if rules is None else rules)
+        self.rules = {c: rules.get(c, "last") for c in self.columns}
+        bad = {r for r in self.rules.values()} - {"day_mean_7", "slot_mean_7", "last", "mean_all"}
+        if bad:
+            raise ValueError(f"unknown imputation rule(s) {sorted(bad)}")
+        self.slots_per_day = int(slots_per_day)
+        self.window_days = int(window_days)
         self.reset()
 
     def reset(self) -> None:
-        self._sum = {k: 0.0 for k in self.columns}
-        self._count = {k: 0 for k in self.columns}
+        # Observations per column: list of (time, value), in reading order.
+        self._obs = {k: [] for k in self.columns}
         self._seen: dict[tuple[str, int], float] = {}
+
+    @property
+    def _count(self):
+        return {k: len(v) for k, v in self._obs.items()}
+
+    def _impute(self, column: str, time: int) -> float:
+        obs = self._obs[column]
+        if not obs:
+            raise RuntimeError(
+                f"context column {column!r} is missing at time {time} "
+                "before any finite value in this episode; its study-entry "
+                "value should have been finite"
+            )
+        rule = self.rules[column]
+        if rule == "mean_all":
+            return float(np.mean([v for _, v in obs]))
+        if rule in ("day_mean_7", "slot_mean_7"):
+            day, slot = divmod(int(time), self.slots_per_day)
+            lo = day - self.window_days
+            by_day = {}
+            for t_obs, v in obs:
+                d_obs, s_obs = divmod(int(t_obs), self.slots_per_day)
+                if not (lo <= d_obs < day):
+                    continue
+                if rule == "slot_mean_7" and s_obs != slot:
+                    continue
+                by_day.setdefault(d_obs, v)          # one value per day
+            if by_day:
+                return float(np.mean(list(by_day.values())))
+        return float(obs[-1][1])
 
     def apply(self, column: str, value, time: int) -> float:
         column = str(column)
-        if column not in self._count:
+        if column not in self._obs:
             raise KeyError(column)
         key = (column, int(time))
         cached = self._seen.get(key)
@@ -124,17 +190,9 @@ class OnlineContextFill:
             observed = float("nan")
         if np.isfinite(observed):
             out = observed
-            self._sum[column] += observed
-            self._count[column] += 1
+            self._obs[column].append((int(time), observed))
         else:
-            n = self._count[column]
-            if n == 0:
-                raise RuntimeError(
-                    f"context column {column!r} is missing at time {time} "
-                    "before any finite value in this episode; its study-entry "
-                    "value should have been finite"
-                )
-            out = self._sum[column] / n
+            out = self._impute(column, int(time))
         self._seen[key] = out
         return out
 
@@ -583,10 +641,10 @@ class OnlineEnv:
         )
         # AGENT side. Agent-visible context is built from observed quantities
         # only (never from ``self.s`` or ``*TruthAll``): see ``_rl_context_vector``.
-        # A missing entry is the running mean of the participant's earlier
-        # finite values in the episode (``OnlineContextFill``). Every column
-        # starts from the participant's study-entry value, so no external
-        # fallback is needed. ``est_prior._fill_nan`` is unchanged.
+        # A missing entry is imputed from the participant's earlier observed
+        # values (``OnlineContextFill``, rules in ``CONTEXT_IMPUTATION``).
+        # Every column starts from the participant's study-entry value, so no
+        # external fallback is needed. ``est_prior._fill_nan`` is unchanged.
         # Agent-side histories (reset per episode in ``_reset_episode_state``).
         #   _hist_agent_ws_sent / _hist_agent_ws_inter: per slot, the action the
         #     agent SENT (known to it) and the OBSERVED interaction (0 when the
@@ -602,7 +660,16 @@ class OnlineEnv:
         self._agent_active_days7 = float("nan")   # set after the initial state
         self._agent_burden = float("nan")          # set after the initial state
         self._context_fill = OnlineContextFill(
-            ("yesterday_steps", "prior2h", "active_days", "suggestions", "interact")
+            ("yesterday_steps", "prior2h", "active_days", "suggestions", "interact"),
+            slots_per_day=self.K,
+        )
+        # The frozen STE policy (DiscreteCQL) was trained and tuned with the
+        # five-entry context and the earlier imputation (mean of all earlier
+        # observations). It keeps both, so the testbed's STE does not change.
+        self._ste_context_fill = OnlineContextFill(
+            STE_CONTEXT_COLUMNS,
+            rules={c: "mean_all" for c in STE_CONTEXT_COLUMNS},
+            slots_per_day=self.K,
         )
 
         self.activityStatusTodayAll = np.zeros(self.D)
@@ -673,6 +740,17 @@ class OnlineEnv:
                 "Ew_pooled_linear_coefs.json missing; run 08_est_ew_weights.py first."
             ) from exc
 
+        # The frozen STE policy was trained and tuned with the perceived-utility
+        # coefficients in ``ste_frozen_Ew_coefs.json`` (a copy of the file used
+        # then). It keeps them, so refitting the agent's approximation does not
+        # change the testbed's STE. Without that file it uses the agent's.
+        frozen = Path(self.params_dir) / STE_FROZEN_EW_COEFS
+        if frozen.is_file():
+            with open(frozen, encoding="utf-8") as f:
+                self._ste_ew_coefs = {k: float(v) for k, v in json.load(f).items()}
+        else:
+            self._ste_ew_coefs = self._ew_coefs
+
         # Approximated E_w available to the agent at the start of each week.
         # ``E_known_all[k]`` is computed from observable aggregates of the previous
         # simulated week (``_finalize_week``). ``E_known_all[0]`` is 2.0 unless
@@ -683,6 +761,12 @@ class OnlineEnv:
                 self.env.cfg.userid,
                 df_fit=df_fit_full,
                 coefs=self._ew_coefs,
+            )
+        )
+        self.E_known_ste_all = np.full(self.nweek + 1, np.nan)
+        self.E_known_ste_all[0] = float(
+            initial_Ew_hat_for_user(
+                self.env.cfg.userid, df_fit=df_fit_full, coefs=self._ste_ew_coefs,
             )
         )
 
@@ -1064,6 +1148,7 @@ class OnlineEnv:
     def _reset_episode_state(self):
         """Reset mutable episode histories before simulating a policy."""
         self._context_fill.reset()
+        self._ste_context_fill.reset()
         self._hist_agent_ws_sent = []
         self._hist_agent_ws_inter = []
         self._hist_daily_sent = []
@@ -1283,12 +1368,12 @@ class OnlineEnv:
         self.activitySuggestionsSentLast7DaysAll[step_idx] = (
             np.nan
             if self.dropped_out
-            else self._context_fill.apply("suggestions", self._agent_burden, step_idx)
+            else self._apply_context_fills("suggestions", self._agent_burden, step_idx)
         )
         self.logActivitySuggestionInteractLast7Days[step_idx] = (
             np.nan
             if self.dropped_out
-            else self._context_fill.apply("interact", self._agent_interact7, step_idx)
+            else self._apply_context_fills("interact", self._agent_interact7, step_idx)
         )
         self.action_all[step_idx] = Ah
         self._today_sent[t_sim] = float(action)
@@ -1375,7 +1460,7 @@ class OnlineEnv:
             # Agent-side 7-day active fraction (observed self-reports only);
             # s["activeDaysLast7Days"] also counts unobserved days' true
             # reports and stays a simulator covariate.
-            self.logActiveDaysLast7Days[d_global] = self._context_fill.apply(
+            self.logActiveDaysLast7Days[d_global] = self._apply_context_fills(
                 "active_days",
                 self._agent_active_days7,
                 self._step_idx(sim_w, d_w, 0),
@@ -1557,14 +1642,14 @@ class OnlineEnv:
             self.activitySuggestionsSentLast7DaysAll[step_idx] = (
                 np.nan
                 if self.dropped_out
-                else self._context_fill.apply(
+                else self._apply_context_fills(
                     "suggestions", self._agent_burden, step_idx
                 )
             )
             self.logActivitySuggestionInteractLast7Days[step_idx] = (
                 np.nan
                 if self.dropped_out
-                else self._context_fill.apply(
+                else self._apply_context_fills(
                     "interact", self._agent_interact7, step_idx
                 )
             )
@@ -1668,18 +1753,21 @@ class OnlineEnv:
 
         if self.dropped_out:
             self.E_known_all[weekly_idx] = np.nan
+            self.E_known_ste_all[weekly_idx] = np.nan
         else:
-            self.E_known_all[weekly_idx] = compute_Ew_hat_from_week(
-                sim_w,
-                coefs=self._ew_coefs,
-                e_lag=self.E_known_all[sim_w],
-                wp_all=self.wp_all,
-                U1_all=self.U1_all,
-                U2_all=self.U2_all,
-                pageViewNext4HourAll=self.pageViewNext4HourAll,
-                dw_wk=self._dw_wk,
-                dp_wk=self._dp_wk,
-            )
+            for coefs, series in ((self._ew_coefs, self.E_known_all),
+                                  (self._ste_ew_coefs, self.E_known_ste_all)):
+                series[weekly_idx] = compute_Ew_hat_from_week(
+                    sim_w,
+                    coefs=coefs,
+                    e_lag=series[sim_w],
+                    wp_all=self.wp_all,
+                    U1_all=self.U1_all,
+                    U2_all=self.U2_all,
+                    pageViewNext4HourAll=self.pageViewNext4HourAll,
+                    dw_wk=self._dw_wk,
+                    dp_wk=self._dp_wk,
+                )
 
         self._week_finalized[sim_w] = True
 
@@ -1721,8 +1809,7 @@ class OnlineEnv:
         recall = self._context_fill.recall
         return {
             name: recall(name, step_idx)
-            for name in ("yesterday_steps", "prior2h", "active_days",
-                         "suggestions", "interact")
+            for name in ("yesterday_steps", "prior2h", "interact")
         }
 
     def _calendar_is_weekend(self, d_w):
@@ -1747,9 +1834,7 @@ class OnlineEnv:
         return build_fourSC_features(
             yesterdayStepCount=C["yesterday_steps"],
             prior2HourStepCount=C["prior2h"],
-            activitySuggestionsSentLast7Days=C["suggestions"],
             activitySuggestionInteractLast7Days=C["interact"],
-            activeDaysLast7Days=C["active_days"],
             isWeekend=self._calendar_is_weekend(d_w),
             decisionTimeSlot=float(t_sim),
             perceivedUtility=self._agent_E_w(sim_w),
@@ -1765,8 +1850,12 @@ class OnlineEnv:
         base = self._step_idx(sim_w, d_w, 0)
         ws_m = float(self.action_all[base])
         ws_a = float(self.action_all[base + 1])
+        # Lag: the previous day's observed response; 0 if it is missing (and on
+        # Monday, cleared in ``build_pf_data``). No carry-forward.
+        prev = self.dailyAnticipatedAffectObsAll[d_global - 1] if d_global >= 1 else np.nan
+        lag = float(prev) if np.isfinite(prev) else 0.0
         return build_antic_features(
-            dailyAnticipatedAffectYesterday=self.logDailyAnticipatedAffectYesterday[d_global],
+            dailyAnticipatedAffectYesterday=lag,
             perceivedUtility=self._agent_E_w(sim_w),
             caeAverageLastWeek=0.0,
             ws_morning=ws_m,
@@ -1790,13 +1879,37 @@ class OnlineEnv:
         antic_wk = self.dailyAnticipatedAffectObsAll[day_start:day_stop]
         return build_pf_CAE_features(0.0, foursc_wk, antic_wk)
 
+    def _apply_context_fills(self, column, value, time):
+        """Record ``value`` in both context imputations; return the agent's value."""
+        if column in STE_CONTEXT_COLUMNS:
+            self._ste_context_fill.apply(column, value, time)
+        return self._context_fill.apply(column, value, time)
+
+    def ste_context_vector(self, k, d, t):
+        """Five-entry context of the frozen STE policy (earlier imputation rule).
+
+        ``[yesterday steps, prior-2h steps, 7-day active fraction, recent
+        burden, 7-day interaction]``, each filled by the mean of earlier
+        observations, as when the STE policy was trained and tuned.
+        """
+        d_global = self._day_idx(k, d)
+        step_idx = self._step_idx(k, d, t)
+        raw = {
+            "yesterday_steps": self.logYesterdayStepCount[d_global],
+            "prior2h": self.prior2HourStepCountAll[step_idx],
+            "active_days": self._agent_active_days7,
+            "suggestions": self._agent_burden,
+            "interact": self._agent_interact7,
+        }
+        fill = self._ste_context_fill.apply
+        return np.array([fill(c, raw[c], step_idx) for c in STE_CONTEXT_COLUMNS], dtype=float)
+
     def _rl_context_vector(self, k, d, t):
         """Agent-visible context ``C``: observed quantities only.
 
         Never read ``self.s`` or ``*TruthAll`` here; those hold the simulator's
         true state, including values on disengaged days. A missing entry is
-        filled by ``OnlineContextFill`` (running mean of earlier finite values
-        in the episode, else the pooled fitting-panel mean).
+        filled by ``OnlineContextFill`` (rules in ``CONTEXT_IMPUTATION``).
         """
         d_global = self._day_idx(k, d)
         step_idx = self._step_idx(k, d, t)
@@ -1807,12 +1920,6 @@ class OnlineEnv:
             ),
             prior2HourStepCount=fill(
                 "prior2h", self.prior2HourStepCountAll[step_idx], step_idx
-            ),
-            activeDaysLast7Days=fill(
-                "active_days", self._agent_active_days7, step_idx
-            ),
-            activitySuggestionsSentLast7Days=fill(
-                "suggestions", self._agent_burden, step_idx
             ),
             activitySuggestionInteractLast7Days=fill(
                 "interact", self._agent_interact7, step_idx
@@ -2102,6 +2209,13 @@ _LEGACY_FOURSC_DROPPED = {
 }
 # 18-d priors from before the same-slot 7-day step EWMA was removed.
 _LEGACY18_FOURSC_DROPPED = {"stepCountLast7DaysEma": 3}
+# 17-d priors from before the 7-day active fraction and the recent burden were
+# removed from the step-count model (17 -> 15). Positions in the 17-d design.
+_P17_FOURSC = 17
+_LEGACY17_FOURSC_DROPPED = {
+    "activitySuggestionsSentLast7Days": 4,
+    "activeDaysLast7Days": 6,
+}
 _LEGACY_ANTIC_DROPPED = {
     "A0_morning_by_recent_burden": 13,
     "A1_afternoon_by_recent_burden": 14,
@@ -2171,21 +2285,28 @@ def _coerce_pf_fourSC_prior(nu, Gamma, *, label="fourSC", names=None):
         return nu2, G2
     if nu.size == P_MY_FOURSC:
         return nu, Gamma
-    if nu.size == P_MY_FOURSC + len(_LEGACY_FOURSC_DROPPED):
-        return _marginalize_legacy_prior(nu, Gamma, _LEGACY_FOURSC_DROPPED, P_MY_FOURSC, label)
-    if nu.size == P_MY_FOURSC + len(_LEGACY18_FOURSC_DROPPED):
-        return _marginalize_legacy_prior(nu, Gamma, _LEGACY18_FOURSC_DROPPED, P_MY_FOURSC, label)
-    if nu.size == P_MY_FOURSC - 1:
-        nu2, G2 = pad_prior_append(nu, Gamma, P_MY_FOURSC)
+    # Older designs are first brought to the 17-column design (with the 7-day
+    # active fraction and recent burden), then those two columns are dropped.
+    p17 = _P17_FOURSC
+    if nu.size == p17:
+        return _marginalize_legacy_prior(nu, Gamma, _LEGACY17_FOURSC_DROPPED, P_MY_FOURSC, label)
+    if nu.size == p17 + len(_LEGACY_FOURSC_DROPPED):
+        nu, Gamma = _marginalize_legacy_prior(nu, Gamma, _LEGACY_FOURSC_DROPPED, p17, label)
+        return _coerce_pf_fourSC_prior(nu, Gamma, label=label)
+    if nu.size == p17 + len(_LEGACY18_FOURSC_DROPPED):
+        nu, Gamma = _marginalize_legacy_prior(nu, Gamma, _LEGACY18_FOURSC_DROPPED, p17, label)
+        return _coerce_pf_fourSC_prior(nu, Gamma, label=label)
+    if nu.size == p17 - 1:
+        nu2, G2 = pad_prior_append(nu, Gamma, p17)
         # Prior sd of the new A×slot column = the PF's own uncertainty about
         # the main send effect (unit variance would swamp a mediator model).
         j_ah = PF_THETA_FOURSC_NAMES.index("Ah")
         G2[-1, -1] = float(Gamma[j_ah, j_ah])
         _setup_log(
             f"[priors] padded PF {label} prior with zero Ah*decisionTimeSlot "
-            f"({nu.size} → {P_MY_FOURSC}); rerun est_prior.py for a fitted column"
+            f"({nu.size} → {p17}); rerun est_prior.py for a fitted column"
         )
-        return nu2, G2
+        return _coerce_pf_fourSC_prior(nu2, G2, label=label)
     raise ValueError(f"PF {label} prior dim {nu.size} incompatible with {P_MY_FOURSC}")
 
 
@@ -3280,11 +3401,20 @@ def _fixed_policy_rng_after_legacy_reset(seed: int):
     actions. ``Generator.multivariate_normal(..., size=B)`` consumes the same
     standard-normal stream as the call below; this keeps reproducibility without
     paying for the unused covariance transform.
+
+    The number of skipped draws is frozen (50 members x 27 Q coefficients, the
+    sizes when the testbeds were tuned and calibrated), so the random-send
+    action stream does not change when the RLSVI ensemble size or feature map
+    changes.
     """
     rng = np.random.default_rng(seed)
     rng.integers(0, 2, size=(N_RL_DAYS, N_RL_SLOTS))
-    rng.standard_normal(size=(B_ENSEMBLES, mu_0_micro.shape[0]))
+    rng.standard_normal(size=(_LEGACY_RESET_B, _LEGACY_RESET_P))
     return rng
+
+
+_LEGACY_RESET_B = 50
+_LEGACY_RESET_P = 27
 
 
 def _run_fixed_policy_fast(

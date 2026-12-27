@@ -232,6 +232,7 @@ SUPPORTING_FILES = (
     "df_fit_11week.csv",
     "panel_fingerprint.json",
     "Ew_pooled_linear_coefs.json",
+    "ste_frozen_Ew_coefs.json",
     "rl_priors.json",
     "generator_calibration.json",
 )

@@ -27,10 +27,12 @@ LEGACY_NPZ = Path(__file__).resolve().parent / "fixtures" / "pf_outcome_branches
 
 LEGACY_SEED = 11
 LEGACY_J = 12
-# The snapshot was recorded when the anticipated-affect model had 13 columns.
+# The snapshot was recorded when the step-count and anticipated-affect models
+# had 17 and 13 columns.
 # The particle filter does not depend on the number of columns, but the random
 # draws do, so these synthetic rows keep that size.
 LEGACY_P_ANTIC = 13
+LEGACY_P_FOURSC = 17
 # Two weeks. I=0, J=1 uses only tilde_Y; J=0 hides both. These branches are
 # unchanged by the I=1, J=1 tilde_Y reweighting.
 WEEKS_I0_J1 = ((0, 1, 0.4, -0.3), (0, 1, -0.2, 0.9))
@@ -38,7 +40,7 @@ WEEKS_J0 = ((1, 0, 0.4, -0.3), (0, 0, -0.2, 0.9))
 
 
 def _pf_data():
-    p_m = len(PF_THETA_FOURSC_NAMES)
+    p_m = LEGACY_P_FOURSC
     p_a = LEGACY_P_ANTIC
     x_four = np.zeros((2, p_m))
     x_four[:, 0] = 1.0
@@ -58,7 +60,7 @@ def _pf_data():
 
 
 def _agent(J, W, rng):
-    p_m = len(PF_THETA_FOURSC_NAMES)
+    p_m = LEGACY_P_FOURSC
     p_a = LEGACY_P_ANTIC
     return SimpleNamespace(
         W=W,

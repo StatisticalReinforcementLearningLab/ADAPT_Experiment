@@ -925,6 +925,26 @@ def weekly_pv_sum_for_ew(slot_pv, *, shift=None, scale=None, zero_count=None):
     return float(np.nansum(v) / 14.0)
 
 
+def survey_utility_term(J, u1, u2):
+    """Utility term ``J (U_1 + U_2) / 14`` of the perceived-utility approximation.
+
+    A missing utility item is treated as missing, not imputed: the term uses
+    the mean of the observed items, ``J * mean(observed U) / 7``, and is ``0``
+    when neither item is observed (or the survey was not completed). With both
+    items observed this equals ``J (U_1 + U_2) / 14``.
+    """
+    try:
+        J = float(J)
+    except (TypeError, ValueError):
+        J = 0.0
+    if not np.isfinite(J) or J == 0.0:
+        return 0.0
+    obs = [float(u) for u in (u1, u2) if u is not None and np.isfinite(float(u))]
+    if not obs:
+        return 0.0
+    return J * float(np.mean(obs)) / 7.0
+
+
 def apply_pooled_coefs(coefs, E_lag, PV_sum, FW_sum, PJ_sum, J_close, half_J_close):
     """Apply the pooled linear approximation for agent-visible E_{w+1}.
 
@@ -1650,9 +1670,7 @@ PF_THETA_FOURSC_NAMES = [
     "stepCountNext4HourLag1",
     "yesterdayStepCount",
     "prior2HourStepCount",
-    "activitySuggestionsSentLast7Days",
     "activitySuggestionInteractLast7Days",
-    "activeDaysLast7Days",
     "isWeekend",
     "decisionTimeSlot",
     "perceivedUtilityLastWeek",
@@ -1687,9 +1705,7 @@ def build_fourSC_features(
     *,
     yesterdayStepCount,
     prior2HourStepCount,
-    activitySuggestionsSentLast7Days,
     activitySuggestionInteractLast7Days,
-    activeDaysLast7Days,
     isWeekend,
     decisionTimeSlot,
     perceivedUtility,
@@ -1698,22 +1714,23 @@ def build_fourSC_features(
     stepCountNext4HourLag1=0.0,
     cae=None,
     pu=None,
+    activitySuggestionsSentLast7Days=None,
+    activeDaysLast7Days=None,
 ):
-    """PF fourSC mediator feature vector (length ``P_MY_FOURSC``).
+    """Feature vector of the step-count working model (length ``P_MY_FOURSC``).
 
-    Reduced vs ``gen_fourSC_mean``: no 7-day pageview EMA, no yesterday
-    anticipated affect, no 7-day morning Fitbit wear (nor their action
-    interactions). AR-1 lag of 4-hour step count is a main effect only.
-    Weekend is a main effect only. The action does not interact with any
-    7-day summary (suggestions sent, interaction, active days): those
-    move too slowly to identify a within-person moderation. AM/PM enters as a main effect and as
-    ``Ah*decisionTimeSlot`` (trailing column), so the PF fourSC model can
-    carry a morning/afternoon difference in the send effect — the same
-    identification as Stage 1b and the env's own fourSC model.
+    Context: yesterday's step count, prior-2h step count and the 7-day
+    interaction summary (the 7-day active fraction and the recent burden were
+    removed). AR-1 lag of the 4-hour step count and weekend are main effects
+    only. The action interacts with yesterday's and the prior-2h step count,
+    ``E_w``, last week's CAE and the slot (``Ah*decisionTimeSlot``, trailing
+    column), so the model can carry a morning/afternoon difference in the send
+    effect -- the same identification as Stage 1b and the env's own fourSC model.
 
-    Pass ``cae=0.0`` for PF base rows; per-particle CAE is added via
-    :func:`build_pf_data`.  ``pu`` / ``cae`` override ``perceivedUtility`` /
-    ``caeAverageLastWeek`` when supplied.
+    Pass ``cae=0.0`` for base rows; the CAE is added via :func:`build_pf_data`.
+    ``pu`` / ``cae`` override ``perceivedUtility`` / ``caeAverageLastWeek``
+    when supplied. ``activitySuggestionsSentLast7Days`` and
+    ``activeDaysLast7Days`` are accepted and ignored.
     """
     _pu = float(perceivedUtility) if pu is None else float(pu)
     _cae = float(caeAverageLastWeek) if cae is None else float(cae)
@@ -1724,9 +1741,7 @@ def build_fourSC_features(
         float(stepCountNext4HourLag1),
         float(yesterdayStepCount),
         float(prior2HourStepCount),
-        float(activitySuggestionsSentLast7Days),
         float(activitySuggestionInteractLast7Days),
-        float(activeDaysLast7Days),
         is_weekend, float(decisionTimeSlot), _pu, _cae,
         Ah,
         Ah * float(yesterdayStepCount), Ah * float(prior2HourStepCount),
@@ -1740,31 +1755,41 @@ def build_fourSC_features(
     return x
 
 
+# Context C of the RL state, in order. The 7-day active fraction and the
+# recent burden were removed.
+RL_CONTEXT_NAMES = (
+    "yesterdayStepCount",
+    "prior2HourStepCount",
+    "activitySuggestionInteractLast7Days",
+)
+
+
 def build_rl_context_vector(
     *,
     yesterdayStepCount,
-    activeDaysLast7Days,
-    activitySuggestionsSentLast7Days,
     activitySuggestionInteractLast7Days,
     prior2HourStepCount=None,
     prior2HourStepCountAgent=None,
+    activeDaysLast7Days=None,
+    activitySuggestionsSentLast7Days=None,
 ):
-    """Per-decision context ``C`` for RLSVI (length 5).
+    """Per-decision context ``C`` for RLSVI (length ``N_RL_CONTEXT``).
 
     ``prior2HourStepCountAgent`` is accepted as a deprecated alias.
+    ``activeDaysLast7Days`` and ``activitySuggestionsSentLast7Days`` are
+    accepted and ignored (no longer part of ``C``).
     """
     p2h = prior2HourStepCount if prior2HourStepCount is not None else prior2HourStepCountAgent
     if p2h is None:
         raise TypeError("build_rl_context_vector requires prior2HourStepCount")
     return np.array([
         float(yesterdayStepCount),
-        float(p2h), float(activeDaysLast7Days),
-        float(activitySuggestionsSentLast7Days),
+        float(p2h),
         float(activitySuggestionInteractLast7Days),
     ], dtype=float)
 
 
-N_RL_CONTEXT = 5
+N_RL_CONTEXT = len(RL_CONTEXT_NAMES)
 
 RL_MY_SHAPE = (6, 3)
 RL_ME_SHAPE = (6, 4)

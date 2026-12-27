@@ -105,13 +105,13 @@ def test_zero_denominator_interaction_split():
         oenv._record_agent_ws_interaction(0.0, 0.0)
     # Simulator side: participant's fitting-panel mean.
     assert oenv.s["activitySuggestionInteractLast7Days"] == oenv._interact7_fill
-    # Agent side: undefined, so the online fill (running mean) decides.
+    # Agent side: undefined, so the imputation decides (last observed value).
     assert np.isnan(oenv._agent_interact7)
     fill = oenv._context_fill
     fill.reset()
     fill.apply("interact", 0.4, 0)
     fill.apply("interact", 0.6, 1)
-    assert np.isclose(fill.apply("interact", oenv._agent_interact7, 2), 0.5)
+    assert np.isclose(fill.apply("interact", oenv._agent_interact7, 2), 0.6)
 
 
 def test_sent_on_disengaged_day_counts_as_not_interacted():

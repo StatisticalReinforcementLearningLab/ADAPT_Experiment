@@ -189,29 +189,76 @@ def test_backward_conditional_of_sampling_variant():
 # ---------------------------------------------------------------------------
 # Stable region
 # ---------------------------------------------------------------------------
-def test_loop_gain_matches_definition():
+def _brute_force_gains(th_sc, th_aa, th_y):
+    """g^Y(a) for all 4096 action sequences by the within-week recursion."""
+    import itertools
+    w_sc, w_aa = be._W_SC, be._W_AA
+    out = []
+    for a in itertools.product((0, 1), repeat=12):
+        a = np.array(a, dtype=float)
+        h, hs = 0.0, []
+        for k in range(12):
+            h = th_sc[be._SC_LAG] * h + th_sc[be._SC_Y] + a[k] * th_sc[be._SC_AY]
+            hs.append(h)
+        d_sc = float(np.dot(w_sc, hs))
+        h, ha = 0.0, []
+        for j in range(6):
+            h = (th_aa[be._AA_LAG] * h + th_aa[be._AA_Y]
+                 + a[2 * j] * th_aa[be._AA_A0Y] + a[2 * j + 1] * th_aa[be._AA_A1Y])
+            ha.append(h)
+        d_aa = float(np.dot(w_aa, ha))
+        out.append(th_y[1] + th_y[2] * d_sc + th_y[3] * d_aa)
+    return np.array(out)
+
+
+def _random_params(rng):
     th = true_parameters()
-    L = be.loop_gain_rows(th["SC"], th["AA"])[0]
-    d_sc = [(0.5 + a * 0.2) / (1 - 0.3) for a in (0, 1)]
-    d_aa = [(0.6 + a * 0.1) / (1 - 0.4) for a in (0, 1)]
-    for a in (0, 1):
-        assert L[a] @ th["Y"] == pytest.approx(0.5 + 0.2 * d_sc[a] + 0.2 * d_aa[a])
+    th_sc = th["SC"] + 0.4 * rng.standard_normal(P_SC)
+    th_aa = th["AA"] + 0.4 * rng.standard_normal(P_AA)
+    th_sc[be._SC_LAG] = rng.uniform(-0.9, 0.9)
+    th_aa[be._AA_LAG] = rng.uniform(-0.9, 0.9)
+    th_y = rng.standard_normal(4)
+    return th_sc, th_aa, th_y
 
 
-@pytest.mark.parametrize("n_rows", [2, 3])
-def test_constrained_maximizer_matches_numerical_qp(n_rows):
-    rng = np.random.default_rng(11)
-    for _ in range(25):
+def test_loop_gain_range_matches_all_action_sequences():
+    rng = np.random.default_rng(31)
+    for _ in range(8):
+        th_sc, th_aa, th_y = _random_params(rng)
+        g = _brute_force_gains(th_sc, th_aa, th_y)
+        gmin, gmax = be.loop_gain_range(th_sc, th_aa, th_y)
+        assert gmin[0] == pytest.approx(g.min(), abs=1e-10)
+        assert gmax[0] == pytest.approx(g.max(), abs=1e-10)
+        # The vertex rows give the same extremes for any theta^Y.
+        L = be.stability_rows(th_sc, th_aa)[0]
+        vals = L[1:] @ th_y
+        assert vals.max() == pytest.approx(g.max(), abs=1e-8)
+        assert vals.min() == pytest.approx(g.min(), abs=1e-8)
+        assert L[0] @ th_y == pytest.approx(th_y[1])
+
+
+def test_steady_state_limit():
+    """Without action effects and with r = 0, D^m equals the CAE coefficient."""
+    th_sc, th_aa = np.zeros(P_SC), np.zeros(P_AA)
+    th_sc[be._SC_Y], th_aa[be._AA_Y] = 0.5, 0.6
+    D0, G = be.ewma_derivative_parts(th_sc, th_aa)
+    assert np.allclose(D0, [[0.5, 0.6]]) and np.allclose(G, 0.0)
+
+
+@pytest.mark.parametrize("seed", [1, 2, 3])
+def test_constrained_minimizer_matches_numerical_qp(seed):
+    rng = np.random.default_rng(seed)
+    for _ in range(10):
+        th_sc, th_aa, _ = _random_params(rng)
+        L = be.stability_rows(th_sc, th_aa)[0]
         M = rng.standard_normal((4, 4))
         A = M @ M.T + 0.5 * np.eye(4)
         theta_u = rng.standard_normal(4) * 2.0
-        L = np.zeros((n_rows, 4))
-        L[:, 1] = 1.0
-        L[-2:, 2:] = rng.standard_normal((2, 2))
         theta, hit = be._constrain_linear(theta_u, A, np.linalg.inv(A), L, 0.95)
-        assert np.all(np.abs(L @ theta) <= 0.95 + 1e-6)
-        cons = [{"type": "ineq", "fun": lambda t, s=s, a=a: 0.95 - s * (L[a] @ t)}
-                for a in range(n_rows) for s in (-1.0, 1.0)]
+        assert np.all(np.abs(L @ theta) <= 0.95 + 1e-7)
+        Lu = be._unique_rows(L)
+        cons = [{"type": "ineq", "fun": lambda t, s=s, a=a: 0.95 - s * (Lu[a] @ t)}
+                for a in range(Lu.shape[0]) for s in (-1.0, 1.0)]
         res = minimize(lambda t: (t - theta_u) @ A @ (t - theta_u), np.zeros(4),
                        constraints=cons, method="SLSQP", options={"ftol": 1e-12, "maxiter": 500})
         cost = (theta - theta_u) @ A @ (theta - theta_u)
@@ -278,6 +325,9 @@ def test_members_stay_in_stable_region(method):
     rt, _, _ = run_runtime(method, seed=2, W=10, I_pattern=np.zeros(10, dtype=int))
     assert be.in_stable_region(rt.theta["SC"], rt.theta["AA"], rt.theta["Y"], tol=1e-6).all()
     assert np.all(np.abs(rt.theta["Y"][:, 1]) <= be.G_BAR + 1e-6)   # CAE coefficient
+    for k in range(3):                                                # all action sequences
+        g = _brute_force_gains(rt.theta["SC"][k], rt.theta["AA"][k], rt.theta["Y"][k])
+        assert np.abs(g).max() <= be.G_BAR + 1e-6
     for m in rt.MODELS:
         assert np.isfinite(rt.theta[m]).all()
 
@@ -392,3 +442,37 @@ def test_noise_variance_rule():
                            J_pattern=np.zeros(4, dtype=int))
     assert rt.s2["Y"] == 0.25 and rt.s2["tY"] == 0.25
     assert rt.s2["SC"] != 0.25
+
+
+def test_ffbs_draws_have_the_smoothing_distribution():
+    """Two-week case: the FFBS draw of Y_1 matches the exact smoothed moments."""
+    rng = np.random.default_rng(41)
+    th, s2 = true_parameters(), {"SC": 0.3, "AA": 0.2, "Y": 0.4, "tY": 0.1}
+    agent, ds = make_agent(rng, 3), make_dataset(3)
+    rt = be.EnsembleBeliefRuntime(agent, ds, np.random.default_rng(1), method="sampling", K=20000)
+    rt.theta = {m: np.tile(th[m], (rt.K, 1)) for m in th}
+    rt.s2 = dict(s2)
+    y = 0.4
+    for k in (1, 2):
+        pf_data, y, ty = simulate_week(rng, y, th, s2)
+        rt.records.append(be.WeekRecord(pf_data, 1, 0, None, ty))
+    # Exact smoothed moments of Y_1 given everything (RTS smoother, scalar).
+    o0 = be.filter_step(np.array([rt.Y_1]), np.array([0.0]), rt.records[0], {m: th[m][None] for m in th}, s2)
+    o1 = be.filter_step(o0["mp"], o0["Pp"], rt.records[1], {m: th[m][None] for m in th}, s2)
+    ms1 = o1["ms"][0]
+    Ps1 = o1["Ps"][0]
+    captured = {}
+    orig = be.week_statistics
+
+    def spy(rec, y_prev, q_prev, y_next, q_next, cross, **kw):
+        captured.setdefault("prev", []).append(np.array(y_prev))
+        return orig(rec, y_prev, q_prev, y_next, q_next, cross, **kw)
+
+    be.week_statistics = spy
+    try:
+        rt._accumulate()
+    finally:
+        be.week_statistics = orig
+    y1 = captured["prev"][1]           # draws of Y_1 (record 1 starts at Y_1)
+    assert y1.mean() == pytest.approx(ms1, abs=4 * np.sqrt(Ps1 / rt.K) + 1e-3)
+    assert y1.var() == pytest.approx(Ps1, rel=0.05)

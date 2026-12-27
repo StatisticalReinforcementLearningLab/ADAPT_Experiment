@@ -14,9 +14,16 @@ missing value treated as no engagement (zero page-view count, not worn, not
 completed). The target E is still the 7-day perceived-utility model's
 posterior mean.
 
-Fits nonnegative within-user ridge (demean each person, shared slopes, then
-one intercept on the raw scale), iterating ``E_lag`` until the recursive
-predictions match the regressor. Writes
+Fits one pooled ordinary least-squares regression on the raw (uncentred)
+predictors, without sign constraints or penalty (a sign constraint on the
+completion indicator J removed most of the survey information, and the other
+slopes need none), the same form in which the map
+is applied in the trial, iterating ``E_lag`` until the recursive predictions
+match the regressor. (The earlier default estimated the slopes from
+within-participant variation and added a common intercept, which mixes
+within-person slopes with between-person differences when the map is applied;
+it is still available with ``within_user=True``.) A missing utility item is
+missing, not imputed (``survey_utility_term``). Writes
 ``Ew_pooled_linear_coefs.json`` in the parameter directory.
 """
 from __future__ import annotations
@@ -27,9 +34,10 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
+from scipy.optimize import lsq_linear
 from sklearn.linear_model import LinearRegression, Ridge
 
-from algorithm_helpers import apply_pooled_coefs
+from algorithm_helpers import apply_pooled_coefs, survey_utility_term
 from vani_env import resolve_params_dir
 
 WORK_DIR = resolve_params_dir()
@@ -47,7 +55,13 @@ COEF_DECIMALS = 3
 FEATURE_COLS = ["E_lag", "PV_sum", "FW_sum", "PJ_sum", "J_close", "half_J_close"]
 OUTCOME_COL = "pred_penalized_filtered_Ew"
 DEFAULT_RIDGE_ALPHA = 0.0
-DEFAULT_NONNEGATIVE_SLOPES = True
+# No sign constraints: ordinary least squares (see the module docstring).
+DEFAULT_NONNEGATIVE_SLOPES = False
+DEFAULT_WITHIN_USER = False
+# Slopes without a sign constraint. The completion indicator J has no a priori
+# sign once the utility term J (U_1 + U_2)/14 is in the model: together they are
+# J * (beta_J + beta_U * (U_1 + U_2)/14), and beta_J is the value at utility 0.
+SIGN_FREE_COLS = ("J_close",)
 DEFAULT_E_LAG0 = 2.0
 MAX_ELAG_ITERS = 20
 ELAG_TOL = 1e-6
@@ -141,14 +155,12 @@ def weekly_predictor_table(
         j_w = _first_nonmissing(g_all["week_present"])
         u1 = _first_nonmissing(g_all["Exp-tool-1"])
         u2 = _first_nonmissing(g_all["Exp-tool-2"])
-        if np.isnan(u1):
-            u1 = u1_mean
-        if np.isnan(u2):
-            u2 = u2_mean
         if np.isnan(j_w):
             j_w = 0.0
         j_w = float(j_w)
-        half_j_close = j_w * (u1 + u2) / 14.0
+        # A missing utility item is missing (same rule as in the trial); the
+        # pooled means are still reported but no longer used.
+        half_j_close = survey_utility_term(j_w, u1, u2)
         pv_arr = g["HourlyPageviewCount_norm"].to_numpy(dtype=float)
         pv_arr = np.where(np.isfinite(pv_arr), pv_arr, pv_z0)
         pv_sum = float((np.sum(pv_arr) + max(n_slots - pv_arr.size, 0) * pv_z0) / n_slots)
@@ -273,21 +285,29 @@ def _fit_slopes(
         )
     y = m[OUTCOME_COL].to_numpy(dtype=float)
     X = m[feature_cols].to_numpy(dtype=float)
-    reg = LinearRegression(fit_intercept=True)
-    reg.fit(X, y)
-    raw = _raw_coefs(float(reg.intercept_), reg.coef_, feature_cols)
-    yhat = raw["intercept"] + X @ np.asarray(reg.coef_, dtype=float).ravel()
+    # Least squares with an unconstrained intercept; slopes >= 0 except those
+    # in SIGN_FREE_COLS (no penalty).
+    X1 = np.column_stack([np.ones(len(y)), X])
+    lower = [-np.inf] + [
+        (-np.inf if (not nonnegative_slopes or c in SIGN_FREE_COLS) else 0.0)
+        for c in feature_cols
+    ]
+    sol = lsq_linear(X1, y, bounds=(lower, [np.inf] * X1.shape[1]),
+                     method="bvls", tol=1e-12)
+    intercept, coef = float(sol.x[0]), np.asarray(sol.x[1:], dtype=float)
+    raw = _raw_coefs(intercept, coef, feature_cols)
+    yhat = intercept + X @ coef
     return {
         "coefficients": {
             "intercept": _round_decimals(raw["intercept"], COEF_DECIMALS),
             **{key: _round_decimals(raw[key], COEF_DECIMALS) for key in feature_cols},
         },
-        "coef_raw": np.asarray(reg.coef_, dtype=float).ravel(),
-        "intercept_raw": float(reg.intercept_),
+        "coef_raw": coef,
+        "intercept_raw": intercept,
         "r2_within": None,
         "r2_level": _r2_score(y, yhat),
         "ridge_alpha": None,
-        "nonnegative_slopes": False,
+        "nonnegative_slopes": bool(nonnegative_slopes),
     }
 
 
@@ -376,7 +396,7 @@ def fit_within_user_linear_Ew(
     Shared within-user slopes via person-mean demeaning (+ optional ridge), plus
     a grand-mean intercept so predictions apply to raw weekly predictors.
 
-    ``ridge_alpha=0`` is within-user OLS; ``ridge_alpha>0`` (default 5) is ridge
+    ``ridge_alpha=0`` (default) is within-user OLS; ``ridge_alpha>0`` is ridge
     on the demeaned predictors in their original units. When
     ``nonnegative_slopes`` is true, every slope is constrained to be at least
     zero; the reconstructed intercept remains unconstrained.
@@ -434,7 +454,7 @@ def fit_pooled_linear_Ew(
     df_fit: pd.DataFrame | None = None,
     work_dir: Path = WORK_DIR,
     *,
-    within_user: bool = True,
+    within_user: bool = DEFAULT_WITHIN_USER,
     ridge_alpha: float = DEFAULT_RIDGE_ALPHA,
     nonnegative_slopes: bool = DEFAULT_NONNEGATIVE_SLOPES,
 ):
@@ -444,15 +464,14 @@ def fit_pooled_linear_Ew(
     Parameters
     ----------
     within_user :
-        If True (default), estimate shared slopes after within-user demeaning and
-        reconstruct a grand-mean intercept for raw predictors. If False, use
-        ordinary pooled OLS on raw levels (``ridge_alpha`` ignored).
+        If False (default), one pooled regression on raw levels with an
+        unconstrained intercept. If True, shared slopes after within-user
+        demeaning plus a grand-mean intercept (the earlier method).
     ridge_alpha :
-        Ridge penalty used after within-user demeaning (original predictor units).
-        Default 5. Set to 0 for within-user OLS.
+        Ridge penalty for ``within_user=True`` only. Default 0.
     nonnegative_slopes :
-        If True (default), constrain every within-user slope to be nonnegative.
-        Ignored for pooled OLS.
+        If True (default), every slope is constrained to be nonnegative; the
+        intercept is unconstrained. Applies to both methods.
     """
     if df_fit is None:
         df_fit = load_df_fit(work_dir=work_dir)
@@ -492,7 +511,7 @@ def fit_pooled_linear_Ew(
         "r2_level": fit["r2_level"],
         "within_user": bool(within_user),
         "ridge_alpha": fit["ridge_alpha"],
-        "nonnegative_slopes": fit["nonnegative_slopes"] if within_user else False,
+        "nonnegative_slopes": fit["nonnegative_slopes"],
         "n": len(m),
         "n_users": n_users,
         "n_elag_iters": n_elag_iters,
@@ -503,7 +522,7 @@ def fit_pooled_linear_Ew(
 
 if __name__ == "__main__":
     result = fit_pooled_linear_Ew(
-        within_user=True,
+        within_user=DEFAULT_WITHIN_USER,
         ridge_alpha=DEFAULT_RIDGE_ALPHA,
         nonnegative_slopes=DEFAULT_NONNEGATIVE_SLOPES,
     )
@@ -517,7 +536,9 @@ if __name__ == "__main__":
         if result["nonnegative_slopes"]:
             mode = f"nonnegative {mode}"
     else:
-        mode = "pooled OLS"
+        mode = "pooled least squares" + (
+            f" with nonnegative slopes except {', '.join(SIGN_FREE_COLS)}"
+            if result["nonnegative_slopes"] else "")
     print(f"mode = {mode}")
     print(f'n = {result["n"]}, n_users = {result["n_users"]}')
     print(f'E_lag iters = {result["n_elag_iters"]}  (E_lag0 = {result["e_lag0"]:g})')
@@ -528,14 +549,13 @@ if __name__ == "__main__":
         print(f'R^2 = {result["r2"]:.4f}')
     for k, v in result["coefficients"].items():
         print(f"  {k}: {v:.3f}")
-    print("Weekly-response imputation means:")
-    for k, v in result["response_imputation_means"].items():
-        print(f"  {k}: {v:.6f}")
     output = {
         **result["coefficients"],
-        "U1_impute_mean": float(result["response_imputation_means"]["U1"]),
-        "U2_impute_mean": float(result["response_imputation_means"]["U2"]),
         "E_lag0": float(result["e_lag0"]),
+        "within_user": float(bool(result["within_user"])),
+        "r2_level": round(float(result["r2_level"]), 4),
+        "n": int(result["n"]),
+        "n_users": int(result["n_users"]),
     }
     EW_POOLED_COEF_JSON.parent.mkdir(parents=True, exist_ok=True)
     with open(EW_POOLED_COEF_JSON, "w", encoding="utf-8") as f:

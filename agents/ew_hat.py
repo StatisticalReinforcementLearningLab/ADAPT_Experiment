@@ -30,6 +30,7 @@ from algorithm_helpers import (
     N_RL_DAYS,
     N_RL_SLOTS,
     apply_pooled_coefs,
+    survey_utility_term,
 )
 from vani_env import PARAMS_DIR
 
@@ -80,14 +81,12 @@ def weekly_Ew_predictor_table(
         j_w = float(sun["week_present"].iloc[0]) if len(sun) else np.nan
         u1 = float(sun["Exp-tool-1"].iloc[0]) if len(sun) else np.nan
         u2 = float(sun["Exp-tool-2"].iloc[0]) if len(sun) else np.nan
-        if np.isnan(u1):
-            u1 = float(u1_impute_mean)
-        if np.isnan(u2):
-            u2 = float(u2_impute_mean)
         if np.isnan(j_w):
             j_w = 0.0
         j_w = float(j_w)
-        half_j_close = j_w * (u1 + u2) / 14.0
+        # A missing utility item is missing, not imputed (``u*_impute_mean``
+        # are accepted for compatibility and ignored).
+        half_j_close = survey_utility_term(j_w, u1, u2)
 
         rl = g.loc[g["dow"] != _SUNDAY_DOW]
         pv_arr = rl["HourlyPageviewCount_norm"].to_numpy(dtype=float)
@@ -192,9 +191,9 @@ def compute_Ew_hat_from_week(
         e_lag = float(coefs.get("E_lag0", DEFAULT_EW_HAT))
     survey_idx = int(sim_w) + int(baseline_offset)
     J_close = _finite_or(wp_all, survey_idx, 0.0)
-    u1 = _finite_or(U1_all, survey_idx, coefs.get("U1_impute_mean", 0.0))
-    u2 = _finite_or(U2_all, survey_idx, coefs.get("U2_impute_mean", 0.0))
-    half_j_close = J_close * (u1 + u2) / 14.0
+    u1 = _finite_or(U1_all, survey_idx, np.nan)
+    u2 = _finite_or(U2_all, survey_idx, np.nan)
+    half_j_close = survey_utility_term(J_close, u1, u2)
     slot_start = int(sim_w) * FOURSC_SLOTS_PER_WEEK
     slot_stop = int(sim_w + 1) * FOURSC_SLOTS_PER_WEEK
     pv_sum = rct_pv_sum(pageViewNext4HourAll[slot_start:slot_stop])

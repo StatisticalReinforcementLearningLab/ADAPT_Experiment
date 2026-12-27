@@ -701,8 +701,9 @@ def _build_fourSC_design(dat: pd.DataFrame) -> Tuple[np.ndarray, np.ndarray]:
       * AR-1 lag of 4-hour step count is a main effect only, and is set to 0
         at the first decision time of each week (Monday AM), matching the
         PF's week-boundary lag clearing.
-      * Weekend has no action interaction, and neither has any 7-day summary
-        (suggestions sent, interaction); AM/PM enters as a main effect and
+      * The 7-day active fraction and the recent burden are omitted; the
+        7-day interaction summary is a main effect only.
+      * Weekend has no action interaction; AM/PM enters as a main effect and
         as ``Ah*decisionTimeSlot`` (trailing column).
 
     Per-particle CAE substitution (``cae=0`` base + ``cae_j`` delta) is a
@@ -712,14 +713,11 @@ def _build_fourSC_design(dat: pd.DataFrame) -> Tuple[np.ndarray, np.ndarray]:
     """
     assert_complete_week_slots(dat)
     int_ = np.ones(len(dat))
-    lag1 = _fill_nan(dat["FourSC_lag1"].to_numpy())
+    # Lag missing -> 0, as in the filter.
+    lag1 = np.nan_to_num(dat["FourSC_lag1"].to_numpy(dtype=float), nan=0.0)
     yest_step = _fill_nan(dat["YesterdayStepCount_norm"].to_numpy())
     prior2 = _fill_nan(dat["prior2hour_step_norm"].to_numpy())
-    rb = _fill_nan(
-        dat["recent_burden_norm" if "recent_burden_norm" in dat.columns else "recentBurdenEma_norm"].to_numpy()
-    )
     i7w = _fill_nan(dat["Interacted_7d_walk"].to_numpy())
-    act_frac7 = _fill_nan(dat["active_status_fraction_7days"].to_numpy())
     is_weekend = dat["is_weekend"].to_numpy()
     dt_ = dat["DecisionTime"].to_numpy().astype(float)
     pu = _fill_nan(dat["perceived_utility_lastweek"].to_numpy())
@@ -727,8 +725,8 @@ def _build_fourSC_design(dat: pd.DataFrame) -> Tuple[np.ndarray, np.ndarray]:
     Ah = dat["WalkingSuggestion"].to_numpy().astype(float)
 
     X = np.column_stack([
-        int_, lag1, yest_step, prior2, rb,
-        i7w, act_frac7, is_weekend, dt_, pu, cae,
+        int_, lag1, yest_step, prior2,
+        i7w, is_weekend, dt_, pu, cae,
         Ah, Ah * yest_step, Ah * prior2,
         Ah * pu, Ah * cae,
         Ah * dt_,
@@ -774,7 +772,9 @@ def _build_antic_design(dat: pd.DataFrame) -> Tuple[np.ndarray, np.ndarray]:
     dat_am = dat.loc[am].reset_index(drop=True)
     n = len(dat_am)
     int_ = np.ones(n)
-    antic_yest = _fill_nan(dat_am["anticipated_affect_yesterday_norm"].to_numpy())
+    # Lag missing -> 0 (no carry-forward, no mean imputation), as in the filter.
+    antic_yest = np.nan_to_num(
+        dat_am["anticipated_affect_yesterday_norm"].to_numpy(dtype=float), nan=0.0)
     pu = _fill_nan(dat_am["perceived_utility_lastweek"].to_numpy())
     cae = _fill_nan(dat_am["CAE_avg_lastweek_norm"].to_numpy())
 
@@ -937,10 +937,6 @@ def _build_rl_context_vector_from_row(row) -> np.ndarray:
     return build_rl_context_vector(
         yesterdayStepCount=float(row["YesterdayStepCount_norm"]),
         prior2HourStepCount=float(row["prior2hour_step_norm"]),
-        activeDaysLast7Days=float(row["active_status_fraction_7days"]),
-        activitySuggestionsSentLast7Days=float(
-            row["recent_burden_norm" if "recent_burden_norm" in row.index else "recentBurdenEma_norm"]
-        ),
         activitySuggestionInteractLast7Days=float(row["Interacted_7d_walk"]),
     )
 
@@ -1966,8 +1962,6 @@ def _rl_context_names() -> list[str]:
     return [
         "yesterday_step_count",
         "prior2hour_step_count",
-        "active_status_fraction_7days",
-        "recent_burden",
         "walk_interaction_7d",
     ]
 
