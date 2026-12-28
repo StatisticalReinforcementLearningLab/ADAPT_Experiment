@@ -53,26 +53,6 @@ def _setup_log(*args, **kwargs):
         print(*args, **kwargs)
 
 
-def _ewm_prior_gamma_last(
-    values, gamma=None, window=EWM_WINDOW, min_values=EWM_MIN_VALUES
-):
-    """EWM over prior ≤window values (excludes current).
-
-    Same normalized discount as ``01_extract_data._ewm_prior_rows``.
-    ``gamma=None`` (default) derives the decay from the window length
-    (:func:`ewm_utils.gamma_from_n`), so an early partial window (e.g. 4 of
-    7 days) decays differently than a full one. Non-finite entries are
-    imputed to 0 *before* the average (missing counts as zero, not as a
-    calendar gap). Returns 0 if the window has fewer than ``min_values``
-    prior observations.
-    """
-    w = np.asarray(values[-window:], dtype=float)
-    if w.size < min_values:
-        return 0.0
-    w = np.where(np.isfinite(w), w, 0.0)
-    return ewma_gamma(w, gamma, empty=0.0)
-
-
 def _seeded_ewm(generated, base, window=EWM_WINDOW):
     """EWM over a full ``window``, left-padded with the study-entry ``base``.
 
@@ -226,36 +206,10 @@ def _agent_seeded_ewm(history, seed, window=7):
     return float(ewma_gamma(vals, empty=np.nan))
 
 
-# parameters for rolling mean
-INTERACTION_ROLLING_WINDOW = 14
 ACTIVE_STATUS_ROLLING_WINDOW = 7
 BASELINE_OFFSET = 1
 
 
-def _rolling_mean_last(values, window=ACTIVE_STATUS_ROLLING_WINDOW, min_values=EWM_MIN_VALUES):
-    if len(values) == 0:
-        return 0.0
-    v = np.asarray(values[-window:], dtype=float)
-    v = v[np.isfinite(v)]
-    if v.size < min_values:
-        return 0.0
-    return float(np.mean(v))
-
-
-def _delivered_interaction_fraction(actions, interactions, window=14, fallback=0.0):
-    """Mean interaction among delivered slots in the last ``window`` pairs.
-
-    Non-deliveries are omitted from the denominator. If the window has no
-    deliveries, return ``fallback`` (last defined fraction), not 0.
-    """
-    a = np.asarray(actions[-window:], dtype=float)
-    i = np.asarray(interactions[-window:], dtype=float)
-    if a.size == 0:
-        return float(fallback)
-    delivered = (a == 1.0) & np.isfinite(i)
-    if not np.any(delivered):
-        return float(fallback)
-    return float(np.mean(i[delivered]))
 from vani_env import (
     Env,
     EnvConfig,
@@ -270,9 +224,7 @@ from vani_env import (
 )
 from agents import (
     MicroQueryAgent,
-    MicroQueryAgent_ModifiedTDLoss,
     MicroQueryRewardDesignAgent,
-    MicroQueryResidualAgent,
     NeverSendAgent,
     AlwaysSendAgent,
     RandomSendAgent,
@@ -281,11 +233,9 @@ from algorithm_helpers import (  # WeekPacket.k = RL week (0-based)
     ParticleFilterRuntime,
     WeekPacket,
     build_phi_action,
-    build_phi_action_rewardshaping,
     build_daily_mediator_phi,
     build_foursc_stage1_phi,
     build_redistribution_phi,
-    build_phi_bottleneck,
     build_fourSC_features,
     build_antic_features,
     build_pf_CAE_features,
@@ -312,7 +262,6 @@ from algorithm_helpers import (  # WeekPacket.k = RL week (0-based)
     set_action_block_include_c,
     action_block_include_m,
     pad_q_prior_action_time,
-    pad_joint_prior_action_time,
     pad_prior_append,
     STAGE1_SHARE_NAMES,
     STAGE2_PSI_SHARE_NAMES,
@@ -369,7 +318,7 @@ class EpisodeDataset:
             self.pi_I_hist[k] = float(pi_I)
 
     def record_week_start(self, k, state):
-        """Week-start bottleneck/query state ``(k, -1, -1)``."""
+        """Week-start query state ``(k, -1, -1)``."""
         self.state_hist[f"{k}:{QUERY_D}:{QUERY_T}"] = {
             "E_w": float(state["E_w"]),
             "M_Y": np.asarray(state["M_Y"], dtype=float),
@@ -2074,12 +2023,6 @@ with action_block_include_m(True):
     P_RL_ADV_M = int(
         build_phi_action(0.0, 0.0, _DUMMY_RL_STATE, 0, 0, 0).shape[0]
     )
-P_RL_REWARDSHAPING = int(
-    build_phi_action_rewardshaping(0.0, 0.0, _DUMMY_RL_STATE, 0, 0).shape[0]
-)
-P_RL_BOTTLENECK = int(
-    build_phi_bottleneck(0.0, 0.0, _DUMMY_RL_STATE).shape[0]
-)
 P_DAILY_MEDIATOR = {
     name: int(build_daily_mediator_phi(
         0.0, 0.0, _DUMMY_RL_STATE, 0, 0, 0, name).size)
@@ -2096,15 +2039,9 @@ P_REDISRIBUTION = int(build_redistribution_phi(
 
 def _refresh_phi_dims():
     """Recompute Q dimensions after :func:`set_action_block_include_c`."""
-    global P_RL_MICRO, P_RL_REWARDSHAPING, P_RL_BOTTLENECK, P_RL_ADV_M
+    global P_RL_MICRO, P_RL_ADV_M
     P_RL_MICRO = int(
         build_phi_action(0.0, 0.0, _DUMMY_RL_STATE, 0, 0, 0).shape[0]
-    )
-    P_RL_REWARDSHAPING = int(
-        build_phi_action_rewardshaping(0.0, 0.0, _DUMMY_RL_STATE, 0, 0).shape[0]
-    )
-    P_RL_BOTTLENECK = int(
-        build_phi_bottleneck(0.0, 0.0, _DUMMY_RL_STATE).shape[0]
     )
     with action_block_include_m(True):
         P_RL_ADV_M = int(
@@ -2689,18 +2626,6 @@ def _coerce_redistribution_priors(priors):
     return out
 
 
-def _default_rl_joint_priors(p_eta, p_beta):
-    """Fallback joint prior for the modified-TD-loss RLSVI agents.
-
-    Returns ``(mu_0, Sigma_0, p_eta, sigma2_Q)``
-    with mean 0, covariance ``10 * I_{p_eta+p_beta}`` (block-diagonal only
-    because we have no informative prior; the agents will then learn the
-    cross-terms from data), and unit joint-loss noise variance.
-    """
-    p = p_eta + p_beta
-    return (np.zeros(p), np.eye(p), int(p_eta), 1.0)
-
-
 _PRIORS_CONFIGURED_DIR = None
 _priors_src = None
 _LOO_PRIOR_CACHE = {}
@@ -2721,8 +2646,8 @@ def _zero_centre_policy_priors_requested():
 def _inflate_policy_cov(Sigma, scale, floor, start=0):
     """Scale a covariance and floor its trailing diagonal.
 
-    ``start`` lets the joint modified-TD prior inflate only the Q (β)
-    block. Raising the diagonal cannot destroy positive-semidefiniteness.
+    ``start`` inflates only the trailing block. Raising the diagonal
+    cannot destroy positive-semidefiniteness.
     """
     S = np.asarray(Sigma, dtype=float).copy()
     scale = float(scale)
@@ -2753,11 +2678,9 @@ def _zero_centre_policy_priors(*, log=False):
     ``POLICY_PRIOR_VAR_FLOOR`` (default 0.1, sd 0.32).     Residual σ² starts at the fitted ``sigma2_Q`` and is updated
     online by EB on the ensemble-mean TD target.
 
-    PF (ν₀, Γ₀, σ²), reward-shaping η, and Stage-2 redistribution η are
-    not changed. The joint modified-TD prior is edited only in the Q (β)
-    block.
+    PF (ν₀, Γ₀, σ²) and Stage-2 redistribution η are not changed.
     """
-    global mu_0_micro, Sigma_0_micro, mu_0_mtd_joint, Sigma_0_mtd_joint
+    global mu_0_micro, Sigma_0_micro
     global _priors_src
     scale = float(_POLICY_PRIOR_VAR_SCALE)
     floor = float(_POLICY_PRIOR_VAR_FLOOR)
@@ -2773,12 +2696,6 @@ def _zero_centre_policy_priors(*, log=False):
             np.asarray(prior["mu_0"], dtype=float).ravel()
         )
         prior["Sigma_0"] = _inflate_policy_cov(prior["Sigma_0"], scale, floor)
-    mu = np.asarray(mu_0_mtd_joint, dtype=float).ravel().copy()
-    mu[int(p_eta_mtd_joint):] = 0.0
-    mu_0_mtd_joint = mu
-    Sigma_0_mtd_joint = _inflate_policy_cov(
-        Sigma_0_mtd_joint, scale, floor, start=int(p_eta_mtd_joint),
-    )
     _zero_centre_pf_timing_priors(float(_PF_TIMING_PRIOR_VAR_FLOOR))
     tag = (
         f"Q/Stage-1/Stage-1b means zero-centred, "
@@ -2841,10 +2758,7 @@ def _configure_priors(params_dir=None, *, force=False):
     global nu_0_tilde_Y, Gamma_0_tilde_Y, sigma2_tilde_Y
     global mu_0_micro, Sigma_0_micro, sigma2_rl_micro
     global variant_q_priors
-    global mu_0_reward, Sigma_0_reward, sigma2_reward
     global daily_mediator_priors, redistribution_priors
-    global mu_0_mtd_joint, Sigma_0_mtd_joint, p_eta_mtd_joint
-    global sigma2_Q_mtd_joint, _P_MTD_JOINT
 
     params_dir = resolve_params_dir(params_dir)
     _refresh_stage2_fold_stats(params_dir)
@@ -2866,14 +2780,7 @@ def _configure_priors(params_dir=None, *, force=False):
         sigma2_tilde_Y = _pf["sigma2_tilde_Y"]
         mu_0_micro, Sigma_0_micro, sigma2_rl_micro = _default_rl_priors(P_RL_MICRO)
         variant_q_priors = _default_variant_q_priors()
-        mu_0_reward, Sigma_0_reward, sigma2_reward = _default_rl_priors(
-            P_RL_REWARDSHAPING
-        )
         daily_mediator_priors, redistribution_priors = _default_reward_redistribution_priors()
-        # Joint (alpha, beta) prior for the modified-TD-loss RLSVI agents.
-        (mu_0_mtd_joint, Sigma_0_mtd_joint, p_eta_mtd_joint,
-         sigma2_Q_mtd_joint) = _default_rl_joint_priors(
-            P_RL_BOTTLENECK, P_RL_MICRO)
     else:
         _setup_log(f"[priors] loaded estimated priors from {_priors_src}")
         nu_0_MY        = list(_priors["nu_0_MY"])
@@ -2921,9 +2828,6 @@ def _configure_priors(params_dir=None, *, force=False):
                 "[priors] q_redistribution missing; V5/V6 use zero/identity Q "
                 "(rerun est_prior.py)."
             )
-        mu_0_reward     = _priors["mu_0_reward"]
-        Sigma_0_reward  = _priors["Sigma_0_reward"]
-        sigma2_reward   = _priors["sigma2_reward"]
         daily_mediator_priors, redistribution_priors = _default_reward_redistribution_priors()
         if "daily_mediator_priors" in _priors and "redistribution_priors" in _priors:
             daily_mediator_priors = _fill_missing_stage1_priors({
@@ -2937,39 +2841,6 @@ def _configure_priors(params_dir=None, *, force=False):
             )
         else:
             _setup_log("[priors] V4 redistribution priors missing; using zero/identity fallback (rerun est_prior.py).")
-        # Joint (alpha, beta) prior for the modified-TD-loss RLSVI agents.
-        # Sigma_0 is the FULL joint covariance across users (not block-diagonal).
-        # Falls back to the block-diagonal default if the older rl_priors.json
-        # was produced before est_prior.py started emitting q_td_modify_joint.
-        if (
-            "mu_0_micro_mtd_joint" in _priors
-            and _priors["mu_0_micro_mtd_joint"] is not None
-        ):
-            p_eta_mtd_joint = int(_priors["p_eta_micro_mtd_joint"])
-            mu_0_mtd_joint, Sigma_0_mtd_joint = pad_joint_prior_action_time(
-                _priors["mu_0_micro_mtd_joint"],
-                _priors["Sigma_0_micro_mtd_joint"],
-                p_eta_mtd_joint,
-                P_RL_MICRO,
-            )
-            if int(np.asarray(_priors["mu_0_micro_mtd_joint"]).ravel().size) != (
-                p_eta_mtd_joint + P_RL_MICRO
-            ):
-                _setup_log(
-                    "[priors] padded joint MTD prior with zero A×[weekday,slot]"
-                )
-            sigma2_Q_mtd_joint          = float(_priors.get(
-                "sigma2_Q_mtd_joint",
-                _priors.get("sigma2_TD_mtd_joint", 1.0),
-            ))
-        else:
-            _setup_log("[priors] q_td_modify_joint missing from rl_priors.json -> "
-                       "falling back to default joint prior (rerun est_prior.py "
-                       "to regenerate).")
-            (mu_0_mtd_joint, Sigma_0_mtd_joint, p_eta_mtd_joint,
-             sigma2_Q_mtd_joint) = _default_rl_joint_priors(
-                P_RL_BOTTLENECK, P_RL_MICRO)
-
     # Sanity check: every loaded prior must agree with the phi-builder dims.
     assert nu_0_MY[0].shape == (P_MY_FOURSC,), f"fourSC dim {nu_0_MY[0].shape} != {P_MY_FOURSC}"
     assert nu_0_MY[1].shape == (P_MY_ANTIC,),  f"antic dim {nu_0_MY[1].shape} != {P_MY_ANTIC}"
@@ -2982,7 +2853,6 @@ def _configure_priors(params_dir=None, *, force=False):
             "ACTION_BLOCK_C=0), use USE_ESTIMATED_PRIORS=0 or regenerate "
             "rl_priors.json for this feature map."
         )
-    assert mu_0_reward.shape      == (P_RL_REWARDSHAPING,)
     for name, prior in variant_q_priors.items():
         assert prior["mu_0"].shape == (P_RL_MICRO,), f"{name} Q mean has wrong dimension"
         assert prior["Sigma_0"].shape == (P_RL_MICRO, P_RL_MICRO), f"{name} Q covariance has wrong dimension"
@@ -2993,22 +2863,11 @@ def _configure_priors(params_dir=None, *, force=False):
     for _name in STAGE2_PRIOR_NAMES:
         assert redistribution_priors[_name]["mu_0"].shape == (P_REDISRIBUTION,)
         assert redistribution_priors[_name]["Sigma_0"].shape == (P_REDISRIBUTION, P_REDISRIBUTION)
-    _P_MTD_JOINT = P_RL_BOTTLENECK + P_RL_MICRO
-    assert mu_0_mtd_joint.shape    == (_P_MTD_JOINT,), \
-        f"joint mu_0 dim {mu_0_mtd_joint.shape} != ({_P_MTD_JOINT},)"
-    assert Sigma_0_mtd_joint.shape == (_P_MTD_JOINT, _P_MTD_JOINT), \
-        f"joint Sigma_0 shape {Sigma_0_mtd_joint.shape} != " \
-        f"({_P_MTD_JOINT}, {_P_MTD_JOINT})"
-    assert p_eta_mtd_joint == P_RL_BOTTLENECK, \
-        f"joint p_eta {p_eta_mtd_joint} != P_RL_BOTTLENECK={P_RL_BOTTLENECK}"
-
     _maybe_zero_centre_policy_priors(log=True)
 
     _PRIORS_CONFIGURED_DIR = str(params_dir)
     _setup_log(
-        f"Priors ready:  p_rl(micro)={P_RL_MICRO}, "
-        f"p_rs={P_RL_REWARDSHAPING}, p_b={P_RL_BOTTLENECK}, "
-        f"p_mtd_joint={_P_MTD_JOINT}"
+        f"Priors ready:  p_rl(micro)={P_RL_MICRO}"
     )
 
 
@@ -3022,11 +2881,9 @@ def _apply_fitted_loo_priors(fitted, held_out_uid):
     global nu_0_MY, Gamma_0_MY, sigma2_MY, nu_0_Y, Gamma_0_Y, sigma2_Y
     global nu_0_tilde_Y, Gamma_0_tilde_Y, sigma2_tilde_Y
     global mu_0_micro, Sigma_0_micro, sigma2_rl_micro, variant_q_priors
-    global mu_0_reward, Sigma_0_reward, sigma2_reward
     global daily_mediator_priors, redistribution_priors
-    global mu_0_mtd_joint, Sigma_0_mtd_joint, p_eta_mtd_joint, sigma2_Q_mtd_joint
 
-    pf, rw, qn = fitted["pf"], fitted["reward"], fitted["q_no_td_modify"]
+    pf, qn = fitted["pf"], fitted["q_no_td_modify"]
     nu_0_MY = [np.asarray(pf["fourSC"]["nu_0"], dtype=float),
                np.asarray(pf["antic"]["nu_0"], dtype=float)]
     Gamma_0_MY = [np.asarray(pf["fourSC"]["Gamma_0"], dtype=float),
@@ -3043,9 +2900,6 @@ def _apply_fitted_loo_priors(fitted, held_out_uid):
     nu_0_tilde_Y = np.asarray(pf["CAE_short"]["nu_0"], dtype=float)
     Gamma_0_tilde_Y = np.asarray(pf["CAE_short"]["Gamma_0"], dtype=float)
     sigma2_tilde_Y = float(pf["CAE_short"]["sigma2"])
-    mu_0_reward = np.asarray(rw["mu_0"], dtype=float)
-    Sigma_0_reward = np.asarray(rw["Sigma_0"], dtype=float)
-    sigma2_reward = float(rw["sigma2"])
     mu_0_micro, Sigma_0_micro = pad_q_prior_action_time(
         qn["mu_0"], qn["Sigma_0"], P_RL_MICRO,
     )
@@ -3071,39 +2925,6 @@ def _apply_fitted_loo_priors(fitted, held_out_uid):
     redistribution_priors = _fill_missing_stage2_priors(_coerce_redistribution_priors(
         fitted["reward_redistribution"]["redistribution"]
     ))
-    joint = fitted.get("q_td_modify_joint") or {}
-    mu_joint = joint.get("mu_0")
-    joint_ok = (
-        mu_joint is not None
-        and np.asarray(mu_joint, dtype=float).size > 0
-        and joint.get("Sigma_0") is not None
-        and joint.get("p_eta") is not None
-    )
-    if joint_ok:
-        p_eta_mtd_joint = int(joint["p_eta"])
-        try:
-            mu_0_mtd_joint, Sigma_0_mtd_joint = pad_joint_prior_action_time(
-                mu_joint, joint["Sigma_0"], p_eta_mtd_joint, P_RL_MICRO,
-            )
-        except ValueError:
-            _setup_log(
-                f"[priors] WARNING: LOO joint MTD prior dim cannot be padded "
-                f"for held-out user {int(held_out_uid)}; using zero/identity."
-            )
-            (mu_0_mtd_joint, Sigma_0_mtd_joint, p_eta_mtd_joint,
-             sigma2_Q_mtd_joint) = _default_rl_joint_priors(
-                P_RL_BOTTLENECK, P_RL_MICRO)
-        else:
-            sigma2_Q_mtd_joint = float(joint.get("sigma2_Q", 1.0))
-    else:
-        _setup_log(
-            f"[priors] WARNING: LOO joint MTD prior missing or null for "
-            f"held-out user {int(held_out_uid)}; using default zero/identity "
-            "joint prior (not the previous user's)."
-        )
-        (mu_0_mtd_joint, Sigma_0_mtd_joint, p_eta_mtd_joint,
-         sigma2_Q_mtd_joint) = _default_rl_joint_priors(
-            P_RL_BOTTLENECK, P_RL_MICRO)
     _priors_src = f"leave-one-out fit; held out participant {int(held_out_uid)}"
     _maybe_zero_centre_policy_priors(log=False)
 
@@ -3275,64 +3096,6 @@ def run_micro_query(
         agent, dataset, week0_actions=week0_actions, I_hist=I_hist
     )
     return result, oenv
-
-
-def run_micro_query_mtd(uid, seed=42, gamma_bar=0.5, params_dir=None):
-    """Micro-query agent with modified TD loss (week-start bottleneck V_alpha)."""
-    _ensure_priors_configured(params_dir)
-    cfg, env, oenv = _make_online_env(uid, seed=seed, params_dir=params_dir)
-    nweek = cfg.nweek
-
-    agent = MicroQueryAgent_ModifiedTDLoss(
-        W=nweek, J=J_PARTICLES, B=B_ENSEMBLES, epsilon_0=EPSILON_0,
-        mu_0_joint=mu_0_mtd_joint, Sigma_0_joint=Sigma_0_mtd_joint,
-        p_eta=p_eta_mtd_joint,
-        sigma2_Q=sigma2_Q_mtd_joint,
-        gamma_dt=_gamma_dt_micro(gamma_bar), gamma_bar=gamma_bar,
-        target_update_C=TARGET_C,
-        nu_0_MY=nu_0_MY, Gamma_0_MY=Gamma_0_MY, sigma2_MY=sigma2_MY,
-        nu_0_Y=nu_0_Y, Gamma_0_Y=Gamma_0_Y, sigma2_Y=sigma2_Y,
-        nu_0_tilde_Y=nu_0_tilde_Y, Gamma_0_tilde_Y=Gamma_0_tilde_Y,
-        sigma2_tilde_Y=sigma2_tilde_Y,
-        Y_1=float(oenv.CAE_all[0]),
-        rng=np.random.default_rng(seed),
-    )
-    # agent.update_sigma2_online = False
-    week0_actions, I_hist = shared_episode_exogenous(seed, nweek)
-    dataset = EpisodeDataset(nweek)
-    result = oenv.run_episode(
-        agent, dataset, week0_actions=week0_actions, I_hist=I_hist
-    )
-    return result, oenv
-
-
-def run_micro_query_residual(uid, seed=42, gamma_bar=0.9, params_dir=None):
-    """Base RLSVI with residual weekly reward ``b̂_{w+1} − ρ̂_w b̂_w``.
-
-    Unused leftover runner. The residual CAE arm is no longer in the
-    roster; this keeps the function importable.
-    """
-    _ensure_priors_configured(params_dir)
-    cfg, env, oenv = _make_online_env(uid, seed=seed, params_dir=params_dir)
-    nweek = cfg.nweek
-    week0_actions, I_hist = shared_episode_exogenous(seed, nweek)
-    dataset = EpisodeDataset(nweek)
-    q_prior = variant_q_priors.get("g09") or {
-        "mu_0": mu_0_micro, "Sigma_0": Sigma_0_micro, "sigma2": sigma2_rl_micro}
-    agent = MicroQueryResidualAgent(
-        W=nweek, J=J_PARTICLES, B=B_ENSEMBLES, epsilon_0=EPSILON_0,
-        mu_0_rl=q_prior["mu_0"], Sigma_0_rl=q_prior["Sigma_0"], sigma2_rl=q_prior["sigma2"],
-        gamma_dt=_gamma_dt_micro(gamma_bar), gamma_bar=gamma_bar,
-        target_update_C=TARGET_C,
-        nu_0_MY=nu_0_MY, Gamma_0_MY=Gamma_0_MY, sigma2_MY=sigma2_MY,
-        nu_0_Y=nu_0_Y, Gamma_0_Y=Gamma_0_Y, sigma2_Y=sigma2_Y,
-        nu_0_tilde_Y=nu_0_tilde_Y, Gamma_0_tilde_Y=Gamma_0_tilde_Y,
-        sigma2_tilde_Y=sigma2_tilde_Y,
-        Y_1=float(oenv.CAE_all[0]),
-        rng=np.random.default_rng(seed),
-        update_sigma2_q_online=True,
-    )
-    return oenv.run_episode(agent, dataset, week0_actions=week0_actions, I_hist=I_hist), oenv
 
 
 def run_micro_query_reward_design(uid, seed=42, reward_design="v4", gamma_bar=0.5,
@@ -4151,7 +3914,7 @@ if __name__ == "__main__":
     #
     # Default parent is ./results_vanilla/. Override with RESULTS_ROOT=<path>
     # if you want a different folder, e.g.
-    #     RESULTS_ROOT=results_mtd_joint python experiment.py
+    #     RESULTS_ROOT=results_ste0.2 python experiment.py
     # ──────────────────────────────────────────────────────────────────
     ts = datetime.now().strftime("%Y%m%d-%H%M%S-%f")
     run_tag = f"seed{SEEDS[0]}" if len(SEEDS) == 1 else f"all{len(SEEDS)}"

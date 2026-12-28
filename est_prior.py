@@ -18,19 +18,12 @@ Pool into:
          sigma2        = mean_u( sigma2_u )         (average per-user
                                                        residual variance)
 
-For the joint ``(eta, beta)`` Q-prior, the same scheme applies coordinate-wise
-but the covariance is the **full** sample covariance of per-user
-``(eta_u, beta_u)`` (not diagonal), so cross-block correlations are kept.
-
 Models estimated (current ``EXPERIMENT_ALGORITHMS`` roster)
 ----------------------------------------------------------
 PF mediator m=0 (fourSC)        -> nu_0_MY[0], Gamma_0_MY[0], sigma2_MY[0]
 PF mediator m=1 (antic)         -> nu_0_MY[1], Gamma_0_MY[1], sigma2_MY[1]
 PF outcome  Y  (CAE)            -> nu_0_Y, Gamma_0_Y, sigma2_Y
 PF outcome  tY (CAE_short)      -> nu_0_tilde_Y, Gamma_0_tilde_Y, sigma2_tilde_Y
-
-RL reward shaping (legacy JSON) -> mu_0_reward, Sigma_0_reward, sigma2_reward
-   Still written so old loaders do not break; no current arm uses it.
 
 RL redistribution, Stage 1      -> reward_redistribution.daily_mediators
    AA/FW/PJ daily; slot SC/PV on ``build_foursc_stage1_phi`` (A×[1, t])
@@ -50,16 +43,10 @@ RL Q redistributed (slot rewards φᵀη, no leftover) -> q_redistribution
    (``v3`` and ``v4_resid`` belonged to arms that were removed; a saved
    file may still contain them and they are ignored.)
 
-RL Q joint (eta, beta)          -> mu_0_micro_mtd_joint, ...
-   Modified-TD-loss RLSVI at γ̄=0.9. Used by rl_v2_mtd_g09.
-
 The no-TD-modify Q prior is fit by fitted-Q iteration (FQI):
 
     target_{k,d,t} = gamma_{d,t} * max_a Q(s_{next}, a)            (non-terminal)
     target_{k,6,2} = R_{k+1} + gamma_{6,2} * max_a Q(s_{1,1}^{k+1}, a)
-
-The modified-TD prior is fit by direct joint FQI on the stacked
-bottleneck-state TD loss for ``theta=(eta,beta)``.
 
 Output is written to ``rl_priors.json`` in the parameter directory; see
 ``load_estimated_priors`` for reading it back into experiment.py.
@@ -82,7 +69,7 @@ from statsmodels.genmod.generalized_estimating_equations import GEE
 
 from dropout_utils import in_study_mask
 
-# Feature builders for the RL Q / reward / bottleneck regressions.
+# Feature builders for the RL Q and redistribution regressions.
 # We import directly from algorithm.py to guarantee the prior dimensions stay
 # synchronised with the agent's runtime phi.
 from algorithm_helpers import (
@@ -91,11 +78,9 @@ from algorithm_helpers import (
     PF_THETA_FOURSC_NAMES,
     _cumulative_discount,
     build_phi_action,
-    build_phi_action_rewardshaping,
     build_daily_mediator_phi,
     build_foursc_stage1_phi,
     build_redistribution_phi,
-    build_phi_bottleneck,
     build_rl_context_vector,
 )
 from vani_env import (
@@ -125,14 +110,12 @@ if not _combined:
     )
 COMBINED_DIR = Path(_combined).expanduser().resolve()
 OUTPUT_PATH = WORK_DIR / "rl_priors.json"
-REWARD_PRIOR_PATH = WORK_DIR / "reward_shaping_prior.json"
+REDISTRIBUTION_PRIOR_PATH = WORK_DIR / "reward_redistribution_prior.json"
 RL_Q_PRIOR_PATH = WORK_DIR / "rl_q_priors.json"
 SUMMARY_TABLE_PATH = WORK_DIR / "rl_prior_tables.md"
 PF_SUMMARY_PATH = WORK_DIR / "prior_summary_pf.csv"
 RL_SUMMARY_PATH = WORK_DIR / "prior_summary_rl.csv"
-REWARD_SUMMARY_PATH = WORK_DIR / "prior_summary_reward_shaping.csv"
 RL_Q_SUMMARY_PATH = WORK_DIR / "prior_summary_rl_q.csv"
-JOINT_SUMMARY_PATH = WORK_DIR / "prior_summary_joint.csv"
 POOLED_PF_REGRESSION_PATH = WORK_DIR / "prior_summary_pooled_pf_regression.csv"
 POOLED_PF_GEE_PATH = WORK_DIR / "prior_summary_pooled_pf_gee.csv"
 POOLED_RL_Q_PATH = WORK_DIR / "prior_summary_pooled_rl_q.csv"
@@ -154,7 +137,6 @@ GAMMA_DT = np.ones((DAYS_PER_WEEK_RL, SLOTS_PER_DAY), dtype=float)
 GAMMA_DT[DAYS_PER_WEEK_RL - 1, SLOTS_PER_DAY - 1] = GAMMA_BAR
 GAMMA_TERMINAL = float(GAMMA_DT[DAYS_PER_WEEK_RL - 1, SLOTS_PER_DAY - 1])
 DELTA = _cumulative_discount(GAMMA_DT)         # Delta_{d,t} from slot (0,0)
-DELTA_TERMINAL = float(DELTA[DAYS_PER_WEEK_RL - 1, SLOTS_PER_DAY - 1])
 
 # Mediator state shapes used by build_phi_action.
 RL_MY_SHAPE = (6, 3)
@@ -162,7 +144,7 @@ RL_ME_SHAPE = (6, 4)
 
 # Numerical hyperparameters
 RIDGE_ALPHA_PF = 1.0     # ridge prior precision for PF mediator / Y / tY fits
-RIDGE_ALPHA_RL = 1.0     # ridge prior precision for RL Q / reward / joint fits
+RIDGE_ALPHA_RL = 1.0     # ridge prior precision for RL Q / redistribution fits
 MIN_SIGMA2 = 1e-6
 # Prior variance for design columns that are identically zero offline
 # (e.g. ``b_tilde``). Flooring their across-user θ-variance at MIN_SIGMA2
@@ -930,7 +912,7 @@ def fit_pf_priors(df_fit: pd.DataFrame) -> Dict[str, Any]:
 
 
 # ──────────────────────────────────────────────────────────────────
-# 2. Per-user phi_action / phi_rs / phi_bottleneck row builders
+# 2. Per-user phi_action row builders
 # ──────────────────────────────────────────────────────────────────
 _STD_PARAMS_CACHE = {}
 
@@ -1007,7 +989,7 @@ def _user_weekly_tensors(dat: pd.DataFrame) -> Dict[str, np.ndarray]:
     M_Y_week = np.zeros((n_w, 6, 3))
     M_E_week = np.zeros((n_w, 6, 4))
 
-    # Per-week start-of-week proxies (for bottleneck phi at S_{k,0}).
+    # Per-week start-of-week values (E_w for the shaped redistribution target).
     E_w_start = np.zeros(n_w)
     b_hat_start = np.zeros(n_w)
 
@@ -1078,100 +1060,6 @@ def _phi_action(t_dict, k, rl_idx, action) -> np.ndarray:
         d=d, t=t,
         action=int(action),
     )
-
-
-def _phi_rs(t_dict, k, rl_idx) -> np.ndarray:
-    d = rl_idx // 2
-    t = rl_idx %  2
-    return build_phi_action_rewardshaping(
-        b_hat=float(t_dict["b_hat_slot"][k, rl_idx]),
-        b_tilde=0.0,
-        state=_slot_state(t_dict, k, rl_idx),
-        d=d, t=t,
-    )
-
-
-def _phi_rs_week_discounted(t_dict, k) -> np.ndarray:
-    """Discount-weighted weekly reward-shaping feature (matches ``build_reward_shaping_training_data``).
-
-        Phi_week(k) = sum_{d,t} Delta_{d,t} * psi(S_{k,d,t})
-    """
-    phi_week = np.zeros_like(_phi_rs(t_dict, k, 0))
-    for rl_idx in range(N_RL_SLOTS_WEEK):
-        d = rl_idx // 2 + 1
-        t = rl_idx %  2 + 1
-        phi_week += DELTA[d - 1, t - 1] * _phi_rs(t_dict, k, rl_idx)
-    return phi_week
-
-
-def _phi_bottleneck_start(t_dict, k) -> np.ndarray:
-    state = {
-        "E_w": float(t_dict["E_w_start"][k]),
-        "M_Y": np.zeros(RL_MY_SHAPE),
-        "M_E": np.zeros(RL_ME_SHAPE),
-        "C":   np.zeros(t_dict["C_slot"].shape[2]),
-    }
-    return build_phi_bottleneck(
-        b_hat=float(t_dict["b_hat_start"][k]),
-        b_tilde=0.0,
-        state=state,
-    )
-
-
-# ──────────────────────────────────────────────────────────────────
-# 3. Reward-shaping eta prior
-# ──────────────────────────────────────────────────────────────────
-def fit_reward_prior(df_fit: pd.DataFrame) -> Dict[str, Any]:
-    """Reward-shaping prior under the discount-corrected regression.
-
-    Replicates ``build_reward_shaping_training_data`` / ``compute_reward_shaping_eta``:
-
-        feature  = sum_{d,t} Delta_{d,t} * psi(S_{k,d,t})
-        target   = Delta_{6,2} * Y_w + GAMMA_BAR * E_{w+1}
-
-    where ``Y_w`` is the weekly CAE (``caeAverage_norm``) and ``E_{w+1}`` is
-    next week's start-of-week engagement. The last week is dropped (same as
-    V4 and FQI in this file) because it has no successor ``E_{w+1}``.
-    Shaped intermediate rewards and the terminal compensation ``R_{w,add}``
-    are *not* included here — those enter only the Q-function FQI targets
-    at runtime.
-
-    Prior mean is the pooled fit across all users' weeks; diagonal prior
-    covariance comes from per-user fits.
-    """
-    thetas: List[Optional[np.ndarray]] = []
-    sigma2s: List[Optional[float]] = []
-    Phi_all, y_all = [], []
-    for _uid, dat in df_fit.groupby("ParticipantIdentifier", sort=False):
-        dat = dat.sort_values(["Date", "DecisionTime"]).reset_index(drop=True)
-        td = _user_weekly_tensors(dat)
-        n_w = td["n_w"]
-        if n_w < 2:
-            thetas.append(None)
-            sigma2s.append(None)
-            continue
-        n = n_w - 1  # last week has no E_{w+1}
-        Phi = np.stack([_phi_rs_week_discounted(td, k) for k in range(n)])
-        y = (
-            DELTA_TERMINAL * td["R_week"][:n]
-            + GAMMA_BAR * td["E_w_start"][1 : n + 1]
-        )
-        Phi_all.append(Phi); y_all.append(y)
-        theta, s2 = _ridge_fit(Phi, y, alpha=RIDGE_ALPHA_RL)
-        thetas.append(theta)
-        sigma2s.append(s2)
-
-    if Phi_all:
-        pooled_theta, _ = _ridge_fit(
-            np.vstack(Phi_all), np.concatenate(y_all), alpha=RIDGE_ALPHA_RL)
-    else:
-        pooled_theta = None
-
-    X_pooled = np.vstack(Phi_all) if Phi_all else None
-    mu, Sigma, sigma2 = _pool_user_fits(
-        pooled_theta, thetas, sigma2s, X_pooled=X_pooled)
-    _assert_named_coords_diffuse(Sigma, _phi_state_names(), ("b_tilde",))
-    return {"mu_0": mu, "Sigma_0": Sigma, "sigma2": sigma2}
 
 
 # ──────────────────────────────────────────────────────────────────
@@ -1411,17 +1299,6 @@ def _attach_redistributed_rewards(feats: Dict[str, Any], td: Dict[str, np.ndarra
     return out
 
 
-def _attach_week_terminal_rewards(feats: Dict[str, Any],
-                                  week_targets: np.ndarray) -> Dict[str, Any]:
-    """V5: zero within-week rewards; last slot gets ``Y + F``."""
-    out = dict(feats)
-    n = int(feats["n_train"])
-    rewards = np.zeros((n, N_RL_SLOTS_WEEK), dtype=float)
-    rewards[:, -1] = np.asarray(week_targets, dtype=float)[:n]
-    out["rewards"] = rewards
-    return out
-
-
 def _redistribution_week_phi_slot(td: Dict[str, np.ndarray], k: int, rl_idx: int,
                                   daily_etas: Dict[str, np.ndarray]) -> np.ndarray:
     d, t = divmod(rl_idx, SLOTS_PER_DAY)
@@ -1439,13 +1316,11 @@ def _redistribution_week_phi_slot(td: Dict[str, np.ndarray], k: int, rl_idx: int
 # ──────────────────────────────────────────────────────────────────
 def _precompute_q_features(
     td: Dict[str, np.ndarray],
-    use_td_modify: bool,
 ) -> Optional[Dict[str, Any]]:
     """Per-user phi tensors for FQI; ``None`` if the user has < 2 weeks.
 
     The same precompute is used for per-user FQI (one entry per user) and
-    for pooled FQI (one entry per user, then stacked). The direct joint
-    modified-TD fit builds bottleneck features without a staged alpha estimate.
+    for pooled FQI (one entry per user, then stacked).
     """
     n_w = td["n_w"]
     if n_w < 2:
@@ -1472,36 +1347,20 @@ def _precompute_q_features(
         phi_next_a0[k] = _phi_action(td, k + 1, 0, 0)
         phi_next_a1[k] = _phi_action(td, k + 1, 0, 1)
 
-    phi_next_bot = None
-    phi_bot = None
-    p_eta = None
-    if use_td_modify:
-        p_eta = _phi_bottleneck_start(td, 0).size
-        phi_bot = np.zeros((n_train, p_eta))
-        phi_next_bot = np.zeros((n_train, p_eta))
-        for k in range(n_train):
-            phi_bot[k] = _phi_bottleneck_start(td, k)
-            phi_next_bot[k] = _phi_bottleneck_start(td, k + 1)
-
     return {
         "phi_obs":     phi_obs,
         "phi_a0":      phi_a0,
         "phi_a1":      phi_a1,
         "phi_next_a0": phi_next_a0,
         "phi_next_a1": phi_next_a1,
-        "phi_bot":      phi_bot,
-        "phi_next_bot": phi_next_bot,
         "R":           td["R_week"][:n_train],
         "n_train":     n_train,
         "p_phi":       p_phi,
-        "p_eta":       p_eta,
     }
 
 
 def _fqi_iterate(
     feats_list: List[Dict[str, Any]],
-    alpha_for_boot: Optional[np.ndarray],
-    use_td_modify: bool,
     n_iters: int = N_FQI_ITERS,
     *,
     user_ids: Optional[List[int]] = None,
@@ -1561,12 +1420,9 @@ def _fqi_iterate(
                         # Non-terminal within-week discount is 1.
                         targets[k, idx] = reward + float(max(q0, q1))
                     else:
-                        if use_td_modify and alpha_for_boot is not None:
-                            boot = float(f["phi_next_bot"][k] @ alpha_for_boot)
-                        else:
-                            q0 = f["phi_next_a0"][k] @ theta
-                            q1 = f["phi_next_a1"][k] @ theta
-                            boot = float(max(q0, q1))
+                        q0 = f["phi_next_a0"][k] @ theta
+                        q1 = f["phi_next_a1"][k] @ theta
+                        boot = float(max(q0, q1))
                         if "rewards" not in f:
                             reward = float(f["R"][k])
                         targets[k, idx] = reward + gamma_terminal * boot
@@ -1587,99 +1443,6 @@ def _fqi_iterate(
     return theta, sigma2, None
 
 
-def _mtd_joint_design(
-    feats_list: List[Dict[str, Any]],
-    beta_for_targets: np.ndarray,
-    *,
-    gamma_terminal: float = GAMMA_TERMINAL,
-) -> Tuple[np.ndarray, np.ndarray, int]:
-    """Stack the three bottleneck-state TD loss blocks for theta=(alpha,beta)."""
-    if not feats_list:
-        return np.empty((0, 0)), np.empty((0,)), 0
-
-    p_eta = int(feats_list[0]["p_eta"])
-    p_beta = int(feats_list[0]["p_phi"])
-    p = p_eta + p_beta
-    beta_for_targets = np.asarray(beta_for_targets, dtype=float).ravel()
-
-    X_chunks, y_chunks = [], []
-    for feats in feats_list:
-        n_train = feats["n_train"]
-
-        # Block A: Q(S_{w,1,1}, a*) - V(S_{w,0}) = 0.
-        q0_first = feats["phi_a0"][:, 0, :] @ beta_for_targets
-        q1_first = feats["phi_a1"][:, 0, :] @ beta_for_targets
-        phi_first = np.where(
-            (q1_first >= q0_first)[:, None],
-            feats["phi_a1"][:, 0, :],
-            feats["phi_a0"][:, 0, :],
-        )
-        X_A = np.zeros((n_train, p))
-        X_A[:, :p_eta] = -feats["phi_bot"]
-        X_A[:, p_eta:] = phi_first
-        y_A = np.zeros(n_train)
-
-        # Block B: non-terminal TD rows.
-        n_nt = n_train * (N_RL_SLOTS_WEEK - 1)
-        X_B = np.zeros((n_nt, p))
-        y_B = np.zeros(n_nt)
-        row = 0
-        for k in range(n_train):
-            for idx in range(N_RL_SLOTS_WEEK - 1):
-                X_B[row, p_eta:] = feats["phi_obs"][k, idx]
-                q0_next = feats["phi_a0"][k, idx + 1] @ beta_for_targets
-                q1_next = feats["phi_a1"][k, idx + 1] @ beta_for_targets
-                # Non-terminal within-week discount is 1.
-                y_B[row] = float(max(q0_next, q1_next))
-                row += 1
-
-        # Block C: terminal row with next-week bottleneck bootstrap in design.
-        X_C = np.zeros((n_train, p))
-        X_C[:, :p_eta] = -float(gamma_terminal) * feats["phi_next_bot"]
-        X_C[:, p_eta:] = feats["phi_obs"][:, N_RL_SLOTS_WEEK - 1, :]
-        y_C = feats["R"]
-
-        X_chunks.extend([X_A, X_B, X_C])
-        y_chunks.extend([y_A, y_B, y_C])
-
-    return np.vstack(X_chunks), np.concatenate(y_chunks), p_eta
-
-
-def _joint_fqi_iterate(
-    feats_list: List[Dict[str, Any]],
-    n_iters: int = N_FQI_ITERS,
-    *,
-    gamma_terminal: float = GAMMA_TERMINAL,
-) -> Tuple[Optional[np.ndarray], Optional[float], Optional[int]]:
-    """Directly fit theta=(alpha,beta) under the bottleneck-state TD loss."""
-    if not feats_list:
-        return None, None, None
-
-    p_eta = int(feats_list[0]["p_eta"])
-    p_beta = int(feats_list[0]["p_phi"])
-    theta = np.zeros(p_eta + p_beta)
-    sigma2 = None
-
-    for _ in range(n_iters):
-        X, y, p_eta = _mtd_joint_design(
-            feats_list, theta[p_eta:], gamma_terminal=gamma_terminal)
-        theta_new, sigma2 = _ridge_fit(X, y, alpha=RIDGE_ALPHA_RL)
-        if theta_new is None:
-            return None, None, None
-        if np.linalg.norm(theta_new - theta) < 1e-6 * (
-            np.linalg.norm(theta) + 1e-12
-        ):
-            theta = theta_new
-            break
-        theta = theta_new
-
-    X, y, _ = _mtd_joint_design(
-        feats_list, theta[p_eta:], gamma_terminal=gamma_terminal)
-    resid = y - X @ theta
-    sigma2 = _ridge_residual_sigma2(resid, X.shape[1])
-    return theta, sigma2, p_eta
-
-
 def fit_q_prior(df_fit: pd.DataFrame, *, gamma_terminal: float = GAMMA_TERMINAL) -> Dict[str, Any]:
     """Q-function prior (no TD-modify) under pooled-mean + per-user-variance pooling.
 
@@ -1695,19 +1458,19 @@ def fit_q_prior(df_fit: pd.DataFrame, *, gamma_terminal: float = GAMMA_TERMINAL)
         dat = dat.sort_values(["Date", "DecisionTime"]).reset_index(drop=True)
         td = _user_weekly_tensors(dat)
 
-        feats_u_no = _precompute_q_features(td, use_td_modify=False)
+        feats_u_no = _precompute_q_features(td)
         if feats_u_no is None:
             th_nomod_users.append(None)
             s2_nomod_users.append(None)
         else:
             th, s2_u, _ = _fqi_iterate(
-                [feats_u_no], None, use_td_modify=False, gamma_terminal=gamma_terminal)
+                [feats_u_no], gamma_terminal=gamma_terminal)
             th_nomod_users.append(th)
             s2_nomod_users.append(s2_u)
             feats_nomod_pool.append(feats_u_no)
 
     th_nomod_pool, _, _ = _fqi_iterate(
-        feats_nomod_pool, None, use_td_modify=False, gamma_terminal=gamma_terminal)
+        feats_nomod_pool, gamma_terminal=gamma_terminal)
     mu, Sigma, sigma2 = _pool_user_fits(
         th_nomod_pool, th_nomod_users, s2_nomod_users,
         X_pooled=_stack_phi_obs(feats_nomod_pool))
@@ -1727,36 +1490,24 @@ def _fqi_from_shaped_features(
     for _uid, dat in df_fit.groupby("ParticipantIdentifier", sort=False):
         td = _user_weekly_tensors(
             dat.sort_values(["Date", "DecisionTime"]).reset_index(drop=True))
-        feats = _precompute_q_features(td, use_td_modify=False)
+        feats = _precompute_q_features(td)
         if feats is None:
             user_theta.append(None)
             user_sigma2.append(None)
             continue
         shaped = shape_fn(feats, td)
         theta, sigma2, _ = _fqi_iterate(
-            [shaped], None, use_td_modify=False, gamma_terminal=gamma_terminal)
+            [shaped], gamma_terminal=gamma_terminal)
         user_theta.append(theta)
         user_sigma2.append(sigma2)
         pooled_feats.append(shaped)
     pooled, _, _ = _fqi_iterate(
-        pooled_feats, None, use_td_modify=False, gamma_terminal=gamma_terminal)
+        pooled_feats, gamma_terminal=gamma_terminal)
     mu, Sigma, sigma2 = _pool_user_fits(
         pooled, user_theta, user_sigma2, X_pooled=_stack_phi_obs(pooled_feats))
     _assert_named_coords_diffuse(
         Sigma, _phi_action_names(), ("b_tilde", "A*b_tilde"))
     return {"mu_0": mu, "Sigma_0": Sigma, "sigma2": sigma2}
-
-
-def fit_q_potential_prior(
-    df_fit: pd.DataFrame, *, gamma_terminal: float = 0.9,
-) -> Dict[str, Any]:
-    """FQI prior for V5: terminal reward ``Y + F``, other slots 0."""
-
-    def _shape(feats, td):
-        return _attach_week_terminal_rewards(
-            feats, _v4_week_targets(td, gamma_bar=gamma_terminal))
-
-    return _fqi_from_shaped_features(df_fit, _shape, gamma_terminal=gamma_terminal)
 
 
 def fit_q_redistribution_prior(
@@ -1793,7 +1544,7 @@ def _collect_q_features_pool(
     for uid, dat in df_fit.groupby("ParticipantIdentifier", sort=False):
         dat = dat.sort_values(["Date", "DecisionTime"]).reset_index(drop=True)
         td = _user_weekly_tensors(dat)
-        feats = _precompute_q_features(td, use_td_modify=False)
+        feats = _precompute_q_features(td)
         if feats is not None:
             feats_list.append(feats)
             user_ids.append(int(uid))
@@ -1815,8 +1566,6 @@ def build_pooled_rl_q_summary(df_fit: pd.DataFrame) -> pd.DataFrame:
 
     _theta, sigma2, _, x_all, y_all, groups = _fqi_iterate(
         feats_list,
-        None,
-        use_td_modify=False,
         user_ids=user_ids,
         return_design=True,
         gamma_terminal=0.5,
@@ -1839,121 +1588,6 @@ def build_pooled_rl_q_summary(df_fit: pd.DataFrame) -> pd.DataFrame:
             "residual_sigma2": float(sigma2) if sigma2 is not None else np.nan,
         },
     )
-
-
-# ──────────────────────────────────────────────────────────────────
-# Joint (eta, beta) prior for the modified-TD-loss RLSVI
-# ──────────────────────────────────────────────────────────────────
-def _pool_joint_user_fits(
-    pooled_theta: Optional[np.ndarray],
-    user_thetas: List[Optional[np.ndarray]],
-    X_pooled: Optional[np.ndarray] = None,
-) -> Tuple[Optional[np.ndarray], Optional[np.ndarray], Optional[int]]:
-    """Joint-prior analogue of ``_pool_user_fits``.
-
-    The mean ``mu`` is taken from ``pooled_theta`` (the joint coefficient
-    vector obtained from pooled fits on the full multi-user dataset).
-    Unlike ``_pool_user_fits``, ``Sigma`` is the **full** sample covariance
-    across users of the per-user joint theta vectors, not a diagonal of
-    per-coordinate variances. Output is regularised to be PSD via a tiny
-    eigenvalue floor. All-zero design columns (structurally unidentified)
-    get prior variance ``UNIDENTIFIED_PRIOR_VAR`` on the diagonal.
-    """
-    if pooled_theta is None:
-        return None, None, 0
-    pooled_theta = np.asarray(pooled_theta, dtype=float)
-
-    thetas = [t for t in user_thetas if t is not None]
-    n_used = len(thetas)
-    p = pooled_theta.size
-    if n_used >= 2:
-        arr = np.stack(thetas, axis=0)              # (n_users, p)
-        Sigma = np.cov(arr, rowvar=False, ddof=1)
-        # When p == 1 numpy returns a 0-d array; force 2-d for consistency.
-        Sigma = np.atleast_2d(Sigma)
-    else:
-        Sigma = np.eye(p)
-    Sigma = 0.5 * (Sigma + Sigma.T)
-    Sigma = _inflate_unidentified_cov(Sigma, X_pooled)
-    Sigma = 0.5 * (Sigma + Sigma.T)
-    if Sigma.shape[0] > 0:
-        min_eig = float(np.linalg.eigvalsh(Sigma).min())
-        if min_eig < MIN_SIGMA2:
-            Sigma = Sigma + (MIN_SIGMA2 - min_eig) * np.eye(Sigma.shape[0])
-    return pooled_theta, Sigma, n_used
-
-
-def fit_q_td_modify_joint_prior(
-    df_fit: pd.DataFrame, *, gamma_terminal: float = GAMMA_TERMINAL,
-) -> Dict[str, Any]:
-    """Joint prior on theta=(eta,beta) from the bottleneck-state TD loss.
-
-    The pooled prior mean is fit by running the direct joint FQI objective on
-    all users' rows stacked together. The prior covariance is the full sample
-    covariance across per-user joint fits, preserving eta-beta cross terms.
-    ``sigma2_Q`` is the average of per-user residual variances from the same
-    stacked loss.
-
-    Returns
-    -------
-    dict with keys
-        ``mu_0``                joint mean,    shape ``(p_eta + p_beta,)``
-        ``Sigma_0``             joint cov,     shape ``(p, p)`` (FULL)
-        ``p_eta``               int            number of eta coordinates
-        ``sigma2_Q``            float          shared joint-loss noise variance
-        ``n_users``             int            number of users contributing
-    """
-    user_thetas: List[Optional[np.ndarray]] = []
-    s2_Q_users: List[Optional[float]] = []
-    feats_pool: List[Dict[str, Any]] = []
-    p_eta: Optional[int] = None
-
-    for _uid, dat in df_fit.groupby("ParticipantIdentifier", sort=False):
-        dat = dat.sort_values(["Date", "DecisionTime"]).reset_index(drop=True)
-        td = _user_weekly_tensors(dat)
-
-        feats_u = _precompute_q_features(td, use_td_modify=True)
-        if feats_u is None:
-            user_thetas.append(None)
-            s2_Q_users.append(None)
-            continue
-
-        theta_u, s2_u, p_eta_u = _joint_fqi_iterate(
-            [feats_u], gamma_terminal=gamma_terminal)
-        if theta_u is None:
-            user_thetas.append(None)
-            s2_Q_users.append(None)
-            continue
-        if p_eta is None:
-            p_eta = int(p_eta_u)
-        user_thetas.append(theta_u)
-        s2_Q_users.append(s2_u)
-        feats_pool.append(feats_u)
-
-    theta_pool, _, p_eta_pool = _joint_fqi_iterate(
-        feats_pool, gamma_terminal=gamma_terminal)
-    if p_eta is None and p_eta_pool is not None:
-        p_eta = int(p_eta_pool)
-
-    X_joint = None
-    if theta_pool is not None and feats_pool and p_eta is not None:
-        X_joint, _, _ = _mtd_joint_design(
-            feats_pool, theta_pool[int(p_eta):], gamma_terminal=gamma_terminal)
-    mu_0, Sigma_0, n_used = _pool_joint_user_fits(
-        theta_pool, user_thetas, X_pooled=X_joint)
-    eta_names, beta_names = _joint_feature_names(
-        {"mu_0": mu_0, "p_eta": p_eta})
-    _assert_named_coords_diffuse(
-        Sigma_0, eta_names + beta_names,
-        ("eta_b_tilde", "beta_b_tilde", "beta_A*b_tilde"))
-
-    return {
-        "mu_0":              mu_0,
-        "Sigma_0":           Sigma_0,
-        "p_eta":             int(p_eta) if p_eta is not None else None,
-        "sigma2_Q":          _mean_user_sigma2(s2_Q_users),
-        "n_users":           int(n_used),
-    }
 
 
 # ──────────────────────────────────────────────────────────────────
@@ -2062,62 +1696,28 @@ def _stage1_feature_names(name: str) -> list[str]:
     return _phi_daily_mediator_names()
 
 
-def _joint_feature_names(q_joint: Dict[str, Any]) -> tuple[list[str], list[str]]:
-    mu_joint = q_joint.get("mu_0")
-    if mu_joint is None:
-        return [], []
-    n_joint = np.asarray(mu_joint, dtype=float).ravel().size
-    p_eta = q_joint.get("p_eta")
-    p_eta = 0 if p_eta is None else int(p_eta)
-    eta_names = _names_with_fallback(
-        ["eta_intercept", "eta_E_w", "eta_b_hat", "eta_b_tilde"],
-        min(p_eta, n_joint),
-        "eta_coef",
-    )
-    beta_n = max(n_joint - p_eta, 0)
-    beta_names = [f"beta_{name}" for name in _names_with_fallback(
-        _phi_action_names(), beta_n, "beta_coef"
-    )]
-    return eta_names, beta_names
-
-
 def save_split_rl_prior_files(
     priors: Dict[str, Any],
     *,
-    reward_path: Path = REWARD_PRIOR_PATH,
+    redistribution_path: Path = REDISTRIBUTION_PRIOR_PATH,
     rl_q_path: Path = RL_Q_PRIOR_PATH,
 ) -> dict[str, Path]:
-    """Save reward-shaping eta and RL Q priors as separate JSON files.
+    """Save the redistribution and RL Q priors as separate JSON files.
 
     The combined ``rl_priors.json`` remains the canonical backward-compatible
     file used by ``experiment.py``. These split files are for easier inspection
     or independent loading.
     """
-    reward_path.parent.mkdir(parents=True, exist_ok=True)
-    q_joint = priors.get("q_td_modify_joint") or {}
-    eta_names, beta_names = _joint_feature_names(q_joint)
-
-    reward_payload = {
-        "model": "reward_shaping",
-        "block": "eta",
-        "feature_names": _phi_state_names(),
-        **priors["reward"],
+    redistribution_path.parent.mkdir(parents=True, exist_ok=True)
+    redistribution_payload = {
+        "reward_redistribution": priors.get("reward_redistribution"),
     }
-    if "reward_redistribution" in priors:
-        reward_payload["reward_redistribution"] = priors["reward_redistribution"]
     rl_q_payload = {
         "q_no_td_modify": {
             "model": "q_no_td_modify",
             "block": "beta",
             "feature_names": _phi_action_names(),
             **priors["q_no_td_modify"],
-        },
-        "q_td_modify_joint": {
-            "model": "q_td_modify_joint",
-            "block": "eta_beta",
-            "eta_feature_names": eta_names,
-            "beta_feature_names": beta_names,
-            **q_joint,
         },
     }
     if "q_no_td_modify_g09" in priors:
@@ -2132,11 +1732,11 @@ def save_split_rl_prior_files(
             for name, prior in priors["q_redistribution"].items()
         }
 
-    with open(reward_path, "w", encoding="utf-8") as f:
-        json.dump(_to_jsonable(reward_payload), f, indent=2, allow_nan=False)
+    with open(redistribution_path, "w", encoding="utf-8") as f:
+        json.dump(_to_jsonable(redistribution_payload), f, indent=2, allow_nan=False)
     with open(rl_q_path, "w", encoding="utf-8") as f:
         json.dump(_to_jsonable(rl_q_payload), f, indent=2, allow_nan=False)
-    return {"reward": reward_path, "rl_q": rl_q_path}
+    return {"redistribution": redistribution_path, "rl_q": rl_q_path}
 
 
 def _names_with_fallback(base_names: list[str], n: int, prefix: str) -> list[str]:
@@ -2189,19 +1789,15 @@ def _summary_rows(
 
 
 def build_prior_summary_tables(priors: Dict[str, Any]) -> dict[str, pd.DataFrame]:
-    """Return the three summary tables requested for audit.
+    """Return the PF and RL prior summary tables.
 
     ``prior_variance`` is the diagonal entry of the prior covariance matrix.
-    For the modified-TD joint prior the full covariance is still stored in
-    ``rl_priors.json``; the table shows its marginal variances.
     """
     pf = priors["pf"]
-    reward = priors["reward"]
     redistribution = priors.get("reward_redistribution") or {}
     q_no_mod = priors["q_no_td_modify"]
     q_g09 = priors.get("q_no_td_modify_g09")
     q_redistribution = priors.get("q_redistribution") or {}
-    q_joint = priors.get("q_td_modify_joint") or {}
 
     pf_rows: list[dict[str, Any]] = []
     for model_name, d in pf.items():
@@ -2215,14 +1811,6 @@ def build_prior_summary_tables(priors: Dict[str, Any]) -> dict[str, pd.DataFrame
         ))
 
     rl_rows: list[dict[str, Any]] = []
-    rl_rows.extend(_summary_rows(
-        prior_family="RL",
-        model="reward_shaping",
-        block="eta",
-        mean=reward.get("mu_0"),
-        cov=reward.get("Sigma_0"),
-        names=_phi_state_names(),
-    ))
     for name, prior in (redistribution.get("daily_mediators") or {}).items():
         rl_rows.extend(_summary_rows(
             prior_family="RL", model=f"redistribution_stage1_{name}", block="eta",
@@ -2253,34 +1841,6 @@ def build_prior_summary_tables(priors: Dict[str, Any]) -> dict[str, pd.DataFrame
             mean=prior.get("mu_0"), cov=prior.get("Sigma_0"), names=_phi_action_names(),
         ))
 
-    joint_rows: list[dict[str, Any]] = []
-    mu_joint = q_joint.get("mu_0")
-    if mu_joint is not None:
-        mu_joint_arr = np.asarray(mu_joint, dtype=float).ravel()
-        p_eta = q_joint.get("p_eta")
-        p_eta = 0 if p_eta is None else int(p_eta)
-        var_joint = _diag_variance(q_joint.get("Sigma_0"), mu_joint_arr.size)
-        eta_names = _names_with_fallback(
-            ["eta_intercept", "eta_E_w", "eta_b_hat", "eta_b_tilde"],
-            min(p_eta, mu_joint_arr.size),
-            "eta_coef",
-        )
-        beta_n = max(mu_joint_arr.size - p_eta, 0)
-        beta_names = [f"beta_{name}" for name in _names_with_fallback(
-            _phi_action_names(), beta_n, "beta_coef"
-        )]
-        names = eta_names + beta_names
-        for i, feature in enumerate(names):
-            joint_rows.append({
-                "prior_family": "Joint Modified TD",
-                "model": "q_td_modify_joint",
-                "block": "eta" if i < p_eta else "beta",
-                "index": i,
-                "feature": feature,
-                "prior_mean": float(mu_joint_arr[i]),
-                "prior_variance": float(var_joint[i]),
-            })
-
     columns = [
         "prior_family",
         "model",
@@ -2293,7 +1853,6 @@ def build_prior_summary_tables(priors: Dict[str, Any]) -> dict[str, pd.DataFrame
     return {
         "pf": pd.DataFrame(pf_rows, columns=columns),
         "rl": pd.DataFrame(rl_rows, columns=columns),
-        "joint": pd.DataFrame(joint_rows, columns=columns),
     }
 
 
@@ -2330,9 +1889,7 @@ def save_prior_summary_tables(
     *,
     pf_path: Path = PF_SUMMARY_PATH,
     rl_path: Path = RL_SUMMARY_PATH,
-    reward_path: Path = REWARD_SUMMARY_PATH,
     rl_q_path: Path = RL_Q_SUMMARY_PATH,
-    joint_path: Path = JOINT_SUMMARY_PATH,
     markdown_path: Path = SUMMARY_TABLE_PATH,
     pooled_pf_regression: Optional[pd.DataFrame] = None,
     pooled_pf_regression_path: Path = POOLED_PF_REGRESSION_PATH,
@@ -2346,19 +1903,13 @@ def save_prior_summary_tables(
     tables["pf"].to_csv(pf_path, index=False)
     tables["rl"].to_csv(rl_path, index=False)
     tables["rl"].loc[
-        tables["rl"]["model"] == "reward_shaping"
-    ].to_csv(reward_path, index=False)
-    tables["rl"].loc[
         tables["rl"]["model"] == "q_no_td_modify"
     ].to_csv(rl_q_path, index=False)
-    tables["joint"].to_csv(joint_path, index=False)
 
     md = [
         "# Prior Mean and Variance Summary",
         "",
-        "`prior_variance` is the diagonal entry of the prior covariance. "
-        "For `q_td_modify_joint`, the full covariance remains in "
-        "`rl_priors.json`; this table reports marginal variances.",
+        "`prior_variance` is the diagonal entry of the prior covariance.",
         "",
         "## PF Priors",
         "",
@@ -2368,17 +1919,11 @@ def save_prior_summary_tables(
         "",
         _dataframe_to_markdown(tables["rl"]),
         "",
-        "## Joint Modified-TD Priors",
-        "",
-        _dataframe_to_markdown(tables["joint"]),
-        "",
     ]
     out_paths = {
         "pf": pf_path,
         "rl": rl_path,
-        "reward": reward_path,
         "rl_q": rl_q_path,
-        "joint": joint_path,
         "markdown": markdown_path,
     }
     if pooled_pf_regression is not None and not pooled_pf_regression.empty:
@@ -2450,11 +1995,9 @@ def load_estimated_priors(path: Path = OUTPUT_PATH) -> Dict[str, Any]:
         return None if x is None else np.asarray(x, dtype=float)
 
     pf = raw["pf"]
-    rw = raw["reward"]
     qn = raw["q_no_td_modify"]
     qn_g09 = raw.get("q_no_td_modify_g09")
     q_redistribution = raw.get("q_redistribution")
-    qj = raw.get("q_td_modify_joint")
     redistribution = raw.get("reward_redistribution")
 
     nu_Y, G_Y = trim_pf_cae_prior(arr(pf["CAE"]["nu_0"]), arr(pf["CAE"]["Gamma_0"]))
@@ -2470,9 +2013,6 @@ def load_estimated_priors(path: Path = OUTPUT_PATH) -> Dict[str, Any]:
         "nu_0_tilde_Y":     arr(pf["CAE_short"]["nu_0"]),
         "Gamma_0_tilde_Y":  arr(pf["CAE_short"]["Gamma_0"]),
         "sigma2_tilde_Y":   float(pf["CAE_short"]["sigma2"]),
-        "mu_0_reward":     arr(rw["mu_0"]),
-        "Sigma_0_reward":  arr(rw["Sigma_0"]),
-        "sigma2_reward":   float(rw["sigma2"]),
         "mu_0_micro":         arr(qn["mu_0"]),
         "Sigma_0_micro":      arr(qn["Sigma_0"]),
         "sigma2_rl_micro":    float(qn["sigma2"]),
@@ -2506,20 +2046,6 @@ def load_estimated_priors(path: Path = OUTPUT_PATH) -> Dict[str, Any]:
             for name, prior in redistribution["redistribution"].items()
         }
 
-    if qj is not None:
-        # Joint (eta, beta) prior for the modified-TD-loss RLSVI.
-        # Sigma_0 is the FULL joint covariance across users (not block-diag).
-        out.update({
-            "mu_0_micro_mtd_joint":       arr(qj["mu_0"]),
-            "Sigma_0_micro_mtd_joint":    arr(qj["Sigma_0"]),
-            "p_eta_micro_mtd_joint":      (None if qj.get("p_eta") is None
-                                           else int(qj["p_eta"])),
-            "sigma2_Q_mtd_joint":         float(qj.get(
-                "sigma2_Q",
-                qj.get("sigma2_TD", 1.0),
-            )),
-        })
-
     return out
 
 
@@ -2549,20 +2075,16 @@ def fit_all_priors(df_fit: pd.DataFrame) -> Dict[str, Any]:
     """
     pf = fit_pf_priors(df_fit)
     df_q = _cae_users(df_fit)
-    reward = fit_reward_prior(df_q)  # retained for legacy compatibility
     reward_redistribution = fit_reward_redistribution_priors(df_q, gamma_bar=0.9)
     q_no_mod = fit_q_prior(df_q, gamma_terminal=0.5)
     q_no_mod_g09 = fit_q_prior(df_q, gamma_terminal=0.9)
     q_redistribution = _fit_q_redistribution_variants(df_q)
-    q_mod_joint = fit_q_td_modify_joint_prior(df_q, gamma_terminal=0.9)
     return {
         "pf": pf,
-        "reward": reward,
         "reward_redistribution": reward_redistribution,
         "q_no_td_modify": q_no_mod,
         "q_no_td_modify_g09": q_no_mod_g09,
         "q_redistribution": q_redistribution,
-        "q_td_modify_joint": q_mod_joint,
     }
 
 
@@ -2644,10 +2166,6 @@ def main() -> Dict[str, Any]:
             f"{len(sub)} coefficients, {n_sig} significant at 0.05"
         )
 
-    print("Fitting reward-shaping eta prior ...")
-    reward = fit_reward_prior(df_q)
-    print(f"  reward: p={len(reward['mu_0'])}, sigma2={reward['sigma2']:.4f}")
-
     print("Fitting V4 two-stage redistribution priors (γ̄=0.9) ...")
     reward_redistribution = fit_reward_redistribution_priors(df_q, gamma_bar=0.9)
     for name, prior in reward_redistribution["daily_mediators"].items():
@@ -2682,30 +2200,18 @@ def main() -> Dict[str, Any]:
             f"{len(pooled_rl_q)} coefficients, {n_sig} significant at 0.05"
         )
 
-    print("Fitting joint (alpha, beta) prior for modified-TD-loss RLSVI (γ̄=0.9) ...")
-    q_mod_joint = fit_q_td_modify_joint_prior(df_q, gamma_terminal=0.9)
-    if q_mod_joint["mu_0"] is not None:
-        print(f"  Q joint: p={len(q_mod_joint['mu_0'])}, "
-              f"p_eta={q_mod_joint['p_eta']}, "
-              f"n_users={q_mod_joint['n_users']}, "
-              f"sigma2_Q={q_mod_joint['sigma2_Q']:.4f}")
-    else:
-        print("  Q joint: no users contributed (skipped)")
-
     priors = {
         "pf":           pf,
-        "reward":       reward,
         "reward_redistribution": reward_redistribution,
         "q_no_td_modify":      q_no_mod,
         "q_no_td_modify_g09":  q_no_mod_g09,
         "q_redistribution":    q_redistribution,
-        "q_td_modify_joint":   q_mod_joint,
     }
     path = save_priors(priors)
     print(f"Saved priors -> {path}")
     split_paths = save_split_rl_prior_files(priors)
     print("Saved split RL prior JSON files:")
-    print(f"  Reward shaping -> {split_paths['reward']}")
+    print(f"  Redistribution -> {split_paths['redistribution']}")
     print(f"  RL Q           -> {split_paths['rl_q']}")
     table_paths = save_prior_summary_tables(
         priors,
@@ -2716,9 +2222,7 @@ def main() -> Dict[str, Any]:
     print("Saved prior summary tables:")
     print(f"  PF    -> {table_paths['pf']}")
     print(f"  RL combined     -> {table_paths['rl']}")
-    print(f"  Reward shaping  -> {table_paths['reward']}")
     print(f"  RL Q            -> {table_paths['rl_q']}")
-    print(f"  Joint           -> {table_paths['joint']}")
     if "pooled_pf_regression" in table_paths:
         print(f"  Pooled PF ridge -> {table_paths['pooled_pf_regression']}")
     if "pooled_pf_gee" in table_paths:

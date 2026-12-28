@@ -7,7 +7,7 @@ from algorithm_helpers import (
     _stack_param_store, build_phi_action,
     build_redistribution_phi, build_rl_training_data, _next_slot,
     clip_prob,
-    compute_reward_shaping_eta, compute_rlsvi_betas,
+    compute_redistribution_eta, compute_rlsvi_betas,
     daily_mediator_shares, empirical_bayes_sigma2_ensemble,
     ensemble_action_prob, fit_daily_mediator_decomposition,
     pf_cae_slot_weights, require_finite_belief,
@@ -314,7 +314,7 @@ class MicroQueryRewardDesignAgent(MemberwiseMixin):
             sigma2 = float(self.redistribution_prior.get("sigma2", 1.0))
             if mu.shape != (p,) or Sigma.shape != (p, p) or sigma2 <= 0:
                 raise ValueError("invalid Stage-2 redistribution prior")
-            self.eta_store[k], _ = compute_reward_shaping_eta(
+            self.eta_store[k], _ = compute_redistribution_eta(
                 X, np.asarray(y, dtype=float), mu, Sigma, sigma2)
         self._current_betas_day1 = self.betas_store.get(k - 1, self.betas_store[0])
         self._current_betas_rest = None

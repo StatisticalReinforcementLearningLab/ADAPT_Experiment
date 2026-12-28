@@ -1,6 +1,6 @@
 # Prior Mean and Variance Summary
 
-`prior_variance` is the diagonal entry of the prior covariance. For `q_td_modify_joint`, the full covariance remains in `rl_priors.json`; this table reports marginal variances.
+`prior_variance` is the diagonal entry of the prior covariance.
 
 ## PF Priors
 
@@ -42,20 +42,6 @@
 
 | prior_family | model | block | index | feature | prior_mean | prior_variance |
 | --- | --- | --- | --- | --- | --- | --- |
-| RL | reward_shaping | eta | 0 | intercept | 7.479106e-05 | 0.009267 |
-| RL | reward_shaping | eta | 1 | weekday_vs_weekend | 1.246518e-05 | 0.000257 |
-| RL | reward_shaping | eta | 2 | slot_pm | 3.739553e-05 | 0.002317 |
-| RL | reward_shaping | eta | 3 | E_w | 0.050884 | 0.002208 |
-| RL | reward_shaping | eta | 4 | b_hat | 0.062552 | 0.003463 |
-| RL | reward_shaping | eta | 5 | b_tilde | 0.000000 | 1.000000 |
-| RL | reward_shaping | eta | 6 | M_Y_anticipated_affect_ewma | 0.076012 | 0.005820 |
-| RL | reward_shaping | eta | 7 | M_Y_fourSC_ewma | 0.003420 | 0.005374 |
-| RL | reward_shaping | eta | 8 | M_E_pageview_ewma | 0.003129 | 0.003548 |
-| RL | reward_shaping | eta | 9 | M_E_fitbit_wear_ewma | -0.017050 | 0.005490 |
-| RL | reward_shaping | eta | 10 | M_E_survey_complete_ewma | 0.025127 | 0.004130 |
-| RL | reward_shaping | eta | 11 | yesterday_step_count | -0.000277 | 0.009285 |
-| RL | reward_shaping | eta | 12 | prior2hour_step_count | -0.029060 | 0.011365 |
-| RL | reward_shaping | eta | 13 | walk_interaction_7d | -0.015683 | 0.011448 |
 | RL | redistribution_stage1_AA | eta | 0 | intercept | 0.149133 | 0.012891 |
 | RL | redistribution_stage1_AA | eta | 1 | E_w | 0.004511 | 0.002047 |
 | RL | redistribution_stage1_AA | eta | 2 | b_hat | 0.097451 | 0.002745 |
@@ -290,38 +276,6 @@
 | RL | q_redistribution_v4_cae_g0 | beta | 20 | A*walk_interaction_7d | 0.009254 | 0.005451 |
 | RL | q_redistribution_v4_cae_g0 | beta | 21 | A*weekday_vs_weekend | 0.007956 | 0.006740 |
 | RL | q_redistribution_v4_cae_g0 | beta | 22 | A*slot_pm | -0.001881 | 0.005664 |
-
-## Joint Modified-TD Priors
-
-| prior_family | model | block | index | feature | prior_mean | prior_variance |
-| --- | --- | --- | --- | --- | --- | --- |
-| Joint Modified TD | q_td_modify_joint | eta | 0 | eta_intercept | 0.674494 | 0.158648 |
-| Joint Modified TD | q_td_modify_joint | eta | 1 | eta_E_w | -0.109163 | 0.090594 |
-| Joint Modified TD | q_td_modify_joint | eta | 2 | eta_b_hat | -0.355550 | 0.096576 |
-| Joint Modified TD | q_td_modify_joint | eta | 3 | eta_b_tilde | 0.000000 | 1.000000 |
-| Joint Modified TD | q_td_modify_joint | beta | 4 | beta_intercept | 0.574046 | 0.158448 |
-| Joint Modified TD | q_td_modify_joint | beta | 5 | beta_weekday_vs_weekend | -0.092121 | 0.176855 |
-| Joint Modified TD | q_td_modify_joint | beta | 6 | beta_slot_pm | 0.097715 | 0.004605 |
-| Joint Modified TD | q_td_modify_joint | beta | 7 | beta_E_w | -0.066121 | 0.063407 |
-| Joint Modified TD | q_td_modify_joint | beta | 8 | beta_b_hat | 0.068394 | 0.080765 |
-| Joint Modified TD | q_td_modify_joint | beta | 9 | beta_b_tilde | 0.000000 | 1.000000 |
-| Joint Modified TD | q_td_modify_joint | beta | 10 | beta_M_Y_anticipated_affect_ewma | 0.710130 | 0.030515 |
-| Joint Modified TD | q_td_modify_joint | beta | 11 | beta_M_Y_fourSC_ewma | -0.025666 | 0.006040 |
-| Joint Modified TD | q_td_modify_joint | beta | 12 | beta_M_E_pageview_ewma | 0.016181 | 0.002167 |
-| Joint Modified TD | q_td_modify_joint | beta | 13 | beta_M_E_fitbit_wear_ewma | -0.324604 | 0.010355 |
-| Joint Modified TD | q_td_modify_joint | beta | 14 | beta_M_E_survey_complete_ewma | -0.061443 | 0.014664 |
-| Joint Modified TD | q_td_modify_joint | beta | 15 | beta_yesterday_step_count | -0.005066 | 0.004206 |
-| Joint Modified TD | q_td_modify_joint | beta | 16 | beta_prior2hour_step_count | -0.009902 | 0.001551 |
-| Joint Modified TD | q_td_modify_joint | beta | 17 | beta_walk_interaction_7d | -0.007241 | 0.011462 |
-| Joint Modified TD | q_td_modify_joint | beta | 18 | beta_A | 0.025912 | 0.003064 |
-| Joint Modified TD | q_td_modify_joint | beta | 19 | beta_A*E_w | -0.011626 | 0.003323 |
-| Joint Modified TD | q_td_modify_joint | beta | 20 | beta_A*b_hat | -0.057843 | 0.001968 |
-| Joint Modified TD | q_td_modify_joint | beta | 21 | beta_A*b_tilde | 0.000000 | 1.000000 |
-| Joint Modified TD | q_td_modify_joint | beta | 22 | beta_A*yesterday_step_count | 0.000901 | 0.002260 |
-| Joint Modified TD | q_td_modify_joint | beta | 23 | beta_A*prior2hour_step_count | 0.002237 | 0.000884 |
-| Joint Modified TD | q_td_modify_joint | beta | 24 | beta_A*walk_interaction_7d | 0.008062 | 0.002493 |
-| Joint Modified TD | q_td_modify_joint | beta | 25 | beta_A*weekday_vs_weekend | -0.004488 | 0.010302 |
-| Joint Modified TD | q_td_modify_joint | beta | 26 | beta_A*slot_pm | -0.014411 | 0.002766 |
 
 ## Pooled PF Regression Coefficients
 
