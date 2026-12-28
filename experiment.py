@@ -292,6 +292,8 @@ from algorithm_helpers import (  # WeekPacket.k = RL week (0-based)
     build_CAE_short_features,
     build_pf_data,
     build_rl_context_vector,
+    pv_algorithm_map,
+    pv_algorithm_from_counts,
     make_state,
     RL_MY_SHAPE,
     RL_ME_SHAPE,
@@ -744,6 +746,14 @@ class OnlineEnv:
         # coefficients in ``ste_frozen_Ew_coefs.json`` (a copy of the file used
         # then). It keeps them, so refitting the agent's approximation does not
         # change the testbed's STE. Without that file it uses the agent's.
+        # Algorithm-side page views: all-count standardization (see
+        # ``pv_algorithm_map``). The environment and the frozen STE policy
+        # keep the positive-count scale.
+        with open(Path(self.params_dir) / "std_params.json", encoding="utf-8") as f:
+            _std = json.load(f)
+        self._pv_a, self._pv_b = pv_algorithm_map(_std)
+        self._pv_zero_alg = float(pv_algorithm_from_counts([0.0], _std)[0])
+
         frozen = Path(self.params_dir) / STE_FROZEN_EW_COEFS
         if frozen.is_file():
             with open(frozen, encoding="utf-8") as f:
@@ -1332,8 +1342,10 @@ class OnlineEnv:
             # Record Mon–Sat realized mediators for reward shaping
             # (post-action, not used as decision-time state). Sunday is
             # generated for weekly CAE / E_w but is not an RL feature.
+            # Anticipated affect is recorded only on days with an answered
+            # check-in (NaN otherwise); Stage 1 uses observed responses only.
             if needs_belief and not self.dropped_out:
-                full_ctx = self.get_context(k, N_RL_DAYS, 0, antic="agent")
+                full_ctx = self.get_context(k, N_RL_DAYS, 0, antic="observed")
                 dataset.record_full_week_mediators(
                     k, full_ctx["M_Y"], full_ctx["M_E"])
             if not self.dropped_out and hasattr(agent, "record_timing_probe"):
@@ -1755,8 +1767,11 @@ class OnlineEnv:
             self.E_known_all[weekly_idx] = np.nan
             self.E_known_ste_all[weekly_idx] = np.nan
         else:
-            for coefs, series in ((self._ew_coefs, self.E_known_all),
-                                  (self._ste_ew_coefs, self.E_known_ste_all)):
+            pv_alg = self._pv_a * self.pageViewNext4HourAll + self._pv_b
+            for coefs, series, pv, pv_missing in (
+                (self._ew_coefs, self.E_known_all, pv_alg, self._pv_zero_alg),
+                (self._ste_ew_coefs, self.E_known_ste_all, self.pageViewNext4HourAll, None),
+            ):
                 series[weekly_idx] = compute_Ew_hat_from_week(
                     sim_w,
                     coefs=coefs,
@@ -1764,9 +1779,10 @@ class OnlineEnv:
                     wp_all=self.wp_all,
                     U1_all=self.U1_all,
                     U2_all=self.U2_all,
-                    pageViewNext4HourAll=self.pageViewNext4HourAll,
+                    pageViewNext4HourAll=pv,
                     dw_wk=self._dw_wk,
                     dp_wk=self._dp_wk,
+                    pv_missing=pv_missing,
                 )
 
         self._week_finalized[sim_w] = True
@@ -1945,13 +1961,16 @@ class OnlineEnv:
             cae_row_fn=self._pf_cae_row,
         )
 
-    def get_context(self, k, d, t, *, antic="observed"):
+    def get_context(self, k, d, t, *, antic="observed", pv_scale="algorithm"):
         """Decision-point context: mediators from trajectories, ``C`` from logs.
 
         ``antic="observed"`` (decision states): anticipated affect only on days
         with an answered check-in (NaN otherwise, skipped by the within-week
         EWMA). ``antic="agent"``: last answered value carried forward; used for
         the full-week record that supplies the Stage-1 response.
+        ``pv_scale="algorithm"`` gives page views on the algorithm scale
+        (all-count standardization); ``"env"`` keeps the testbed scale (used
+        by the frozen STE policy).
         """
         if antic not in ("observed", "agent"):
             raise ValueError(f"antic must be 'observed' or 'agent', got {antic!r}")
@@ -1982,7 +2001,9 @@ class OnlineEnv:
                     r = self._step_idx(k, dd, tt)
                     if r < self.T:
                         M_Y[dd, tt] = self.stepCountNext4HourAll[r]
-                        M_E[dd, tt] = self.pageViewNext4HourAll[r]
+                        pv = self.pageViewNext4HourAll[r]
+                        M_E[dd, tt] = (self._pv_a * pv + self._pv_b
+                                       if pv_scale == "algorithm" else pv)
 
         return {
             "E_w": E_w,
@@ -2363,8 +2384,9 @@ def _default_rl_priors(p_rl):
     return (np.zeros(p_rl),  np.eye(p_rl), 1.0)
 
 
-# After state + EWMA + C (15 cols), historical ψ put next_my then next_me.
-# Current map: next_me at 15, then AA/FW/PJ/SC hats.
+# After state + EWMA + C, historical ψ put next_my then next_me.
+# Current map: the page-view column (now the fitted PV_hat; tagged
+# ``psi_has_next_me`` for layout) after the context, then AA/FW/PJ/SC hats.
 _STAGE2_NEXT_MY_INDEX = 15
 _STAGE2_NEXT_ME_INDEX = 15
 _STAGE2_N_SHARES = len(STAGE2_PSI_SHARE_NAMES)  # AA, FW, PJ, SC
@@ -2406,6 +2428,8 @@ def _stage2_share_vector(prior):
     """AA/FW/PJ/SC means from a saved Stage-2 prior, or None."""
     mu = np.asarray(prior["mu_0"], dtype=float).ravel()
     p = int(mu.size)
+    if p == P_REDISRIBUTION and not _stage2_has_next_my(prior, p):
+        return mu[-_STAGE2_N_SHARES:]          # current layout: shares are last
     if _stage2_has_next_my(prior, p):
         shares = mu[17:]
     elif _stage2_has_next_me(prior, p):
@@ -3647,6 +3671,12 @@ ALGORITHMS = {
     name: (_ALGORITHM_RUNNERS[name], EXPERIMENT_ALGORITHM_LABELS[name])
     for name in EXPERIMENT_ALGORITHMS
 }
+# The sampling-based belief update and member-wise value learning are compared
+# with the default only in the base algorithm (document, Section 4): with
+# either setting, only the base RL arm and the comparison policies are run.
+BASE_ONLY_ALGORITHMS = ("rl_v1_base_g09", "never_send", "always_send", "random_send")
+if BELIEF_METHOD != "ensemble_em" or COUPLING != "plugin":
+    ALGORITHMS = {n: ALGORITHMS[n] for n in BASE_ONLY_ALGORITHMS}
 
 
 _setup_log("Runner functions defined.")

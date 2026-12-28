@@ -383,7 +383,7 @@ def build_ste_state_vector(oenv: OnlineEnv, k: int, d: int, t: int) -> np.ndarra
     Drops ``b_tilde``. STE keeps ``I_w = 1``; ``J_w`` follows the Sun–Tue
     window, so measurement uncertainty is no longer a constant zero.
     """
-    st = make_state(oenv.get_context(k, d, t))
+    st = make_state(oenv.get_context(k, d, t, pv_scale="env"))
     # The frozen policy's own five-entry context (the RLSVI context is shorter).
     st["C"] = oenv.ste_context_vector(k, d, t)
     # ... and its own perceived-utility approximation (frozen coefficients).

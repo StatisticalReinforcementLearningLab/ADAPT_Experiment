@@ -17,9 +17,8 @@ FIRST_T = 0
 TERMINAL_D = N_RL_DAYS - 1
 TERMINAL_T = N_RL_SLOTS - 1
 STAGE1_SHARE_NAMES = ("AA", "FW", "PJ", "SC", "PV")
-# Stage-2 ψ uses realized PV (next_me), not PV_hat. Share columns are
-# the CAE / daily-ê hats only. PV stays in STAGE1_SHARE_NAMES for
-# Stage-1b and the known-map shaping term.
+# Stage-2 ψ: PV_hat (column before the shares) followed by these share
+# columns. Both decision-time mediators enter as fitted values.
 STAGE2_PSI_SHARE_NAMES = ("AA", "FW", "PJ", "SC")
 
 # Canonical RCT roster. ``experiment.ALGORITHMS`` and ``aggregate.py``
@@ -886,6 +885,30 @@ def ensemble_action_prob(phi_1, phi_0, betas, tau=None):
 def clip_prob(pi_hat, epsilon_0):
     """Clip randomisation probability to [epsilon_0, 1 - epsilon_0]."""
     return np.clip(pi_hat, epsilon_0, 1.0 - epsilon_0)
+
+
+def pv_algorithm_map(std_params):
+    """``(a, b)`` with ``pv_alg = a * pv_env + b`` for 4-hour page views.
+
+    The testbed standardizes ``log(1+x)`` with the mean and SD of the positive
+    counts (``HourlyPageviewCount_shift`` / ``_scale``); the algorithm (RL
+    state, perceived-utility map, priors) uses the mean and SD over all counts
+    (``HourlyPageviewCount_all_shift`` / ``_all_scale``). Both are affine in
+    ``log(1+x)``, so the map is affine.
+    """
+    m_pos = float(std_params["HourlyPageviewCount_shift"])
+    s_pos = float(std_params["HourlyPageviewCount_scale"])
+    m_all = float(std_params["HourlyPageviewCount_all_shift"])
+    s_all = float(std_params["HourlyPageviewCount_all_scale"])
+    return s_pos / s_all, (m_pos - m_all) / s_all
+
+
+def pv_algorithm_from_counts(counts, std_params):
+    """Algorithm-scale page views from raw counts; a missing count is a zero count."""
+    x = np.asarray(counts, dtype=float)
+    x = np.where(np.isfinite(x), np.maximum(x, 0.0), 0.0)
+    return (np.log1p(x) - float(std_params["HourlyPageviewCount_all_shift"])) / float(
+        std_params["HourlyPageviewCount_all_scale"])
 
 
 def weekly_pv_sum_for_ew(slot_pv, *, shift=None, scale=None, zero_count=None):
@@ -2346,21 +2369,23 @@ def build_daily_mediator_phi(b_hat, b_tilde, state, d, t, action,
     ``A_PM`` vary independently across days, which they do under
     Bernoulli(0.5).
 
-    A state-only slot (or weekday) column is omitted on purpose: summed
-    over the day it is a constant (collinear with the intercept) or
-    ``2 · weekend``. Stage 1 can attribute action effects to AM vs PM;
-    it cannot say which slot owns the non-action baseline of AA. Stage 2
-    only needs the action-attributable shares; the baseline can be split
-    half-half without changing which slot the policy prefers.
+    A state-only slot column is omitted on purpose: summed over the day it
+    is a constant (collinear with the intercept). The weekend indicator
+    ``d_n`` is the same for both slots of a day; summed it is ``2 d_n``,
+    which varies across days and is identified, so it is kept (after the
+    context). Stage 1 can attribute action effects to AM vs PM; it cannot
+    say which slot owns the non-action baseline of AA. Stage 2 only needs
+    the action-attributable shares; the baseline can be split half-half
+    without changing which slot the policy prefers.
 
     ``d`` / ``t`` still select which past mediators enter the EWMA.
     ``mediator`` is one of ``AA``, ``FW``, or ``PJ``.
     """
     E_w = float(state["E_w"])
     C_dt = np.asarray(state["C"], dtype=float).ravel()
-    _, slot_pm = _time_features(d, t)
+    weekday, slot_pm = _time_features(d, t)
     med_ctx = np.concatenate([
-        summarize_mediators_ewma(state["M_Y"], state["M_E"], d, t), C_dt
+        summarize_mediators_ewma(state["M_Y"], state["M_E"], d, t), C_dt, [weekday]
     ])
     action_ctx = float(action) * np.concatenate(
         [[1.0, E_w, float(b_hat), float(b_tilde)], C_dt, [slot_pm]]
@@ -2374,30 +2399,34 @@ def build_redistribution_phi(b_hat, b_tilde, state, d, t, action,
                              daily_shares, full_mediators=None):
     """Stage-2 feature vector for within-week reward redistribution.
 
-    psi = [1, d_n, E_w, b_hat, b_tilde]
+    psi = [1, E_w, b_hat, b_tilde]
         ⌢ [M_ewma (AA, SC, PV, FW, PJ), C_{w,d,t}]
-        ⌢ [M^E_{d,t}, AA_hat, FW_hat, PJ_hat, SC_hat]
+        ⌢ [PV_hat, AA_hat, FW_hat, PJ_hat, SC_hat]
 
-    Realized ``next_my`` is omitted (same quantity as ``SC_hat``).
-    Realized ``next_me`` stays: it is the slot page-view that enters ê,
-    not a second copy of the Stage-1b fourSC map. ``PV_hat`` is not in
-    ψ. ``d_n`` is the Saturday vs Mon–Fri indicator. ``action`` is
-    unused and kept for call-site symmetry.
+    No weekend indicator: its weekly sum is the same in every complete week,
+    so it is not identified from the weekly regression, and as an
+    action-independent calendar offset it would not change the policy.
+
+    Both decision-time mediators enter as Stage-1 fitted values (``SC_hat``,
+    ``PV_hat``), so the redistribution credits only variation explained by
+    the state and action; the realized values are not used. ``daily_shares``
+    is the output of ``daily_mediator_shares`` ([AA, FW, PJ, SC, PV]).
+    ``action`` and ``full_mediators`` are unused and kept for call-site
+    symmetry.
     """
     E_w = float(state["E_w"])
     C_dt = np.asarray(state["C"], dtype=float).ravel()
-    d_feat, _ = _time_features(d, t)
-    rs_state = _rewardshaping_state(state, full_mediators)
-    M_E = np.asarray(rs_state["M_E"], dtype=float)
-    next_me = float(M_E[d, t])
     n_share = len(STAGE2_PSI_SHARE_NAMES)
     shares = np.asarray(daily_shares, dtype=float).ravel()
-    if shares.size < n_share:
-        shares = np.concatenate([shares, np.zeros(n_share - shares.size)])
+    if shares.size < n_share + 1:
+        raise ValueError(
+            "build_redistribution_phi needs the shares [AA, FW, PJ, SC, PV] "
+            f"(got {shares.size})")
+    pv_hat = float(shares[STAGE1_SHARE_NAMES.index("PV")])
     return np.concatenate([
-        [1.0, d_feat, E_w, float(b_hat), float(b_tilde)],
+        [1.0, E_w, float(b_hat), float(b_tilde)],
         summarize_mediators_ewma(state["M_Y"], state["M_E"], d, t), C_dt,
-        [next_me], shares[:n_share],
+        [pv_hat], shares[:n_share],
     ])
 
 
@@ -2455,6 +2484,8 @@ def fit_daily_mediator_decomposition(k_cur, A_hist, b_hat_hist, b_tilde_hist,
                 continue
             target_matrix = np.asarray(full[matrix], dtype=float)
             for d in range(N_RL_DAYS):
+                if not np.isfinite(target_matrix[d, col]):
+                    continue          # unobserved response: day not used
                 row = sum(
                     (build_daily_mediator_phi(
                         b_hat_hist[k], b_tilde_hist[k], get_state(k, d, t), d, t,
@@ -2474,8 +2505,8 @@ def fit_daily_mediator_decomposition(k_cur, A_hist, b_hat_hist, b_tilde_hist,
 
     # Stage 1b: slot-level mediators. ``SC`` is four-hour step count
     # (M_Y[d, t]); ``PV`` is the normalised 4-hour page-view count
-    # (M_E[d, t], already on the HourlyPageviewCount_norm scale that
-    # RCT ê ``rct_pv_sum`` averages). Both use
+    # (M_E[d, t], on the algorithm page-view scale -- all-count
+    # standardization -- that RCT ê ``rct_pv_sum`` averages). Both use
     # ``build_foursc_stage1_phi``: controls + A·(β0 + β_t t), 12 rows/week.
     p_slot = build_foursc_stage1_phi(
         b_hat_hist[0], b_tilde_hist[0], get_state(0, 0, 0), 0, 0,

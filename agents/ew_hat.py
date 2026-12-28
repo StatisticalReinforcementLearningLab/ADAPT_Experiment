@@ -30,6 +30,7 @@ from algorithm_helpers import (
     N_RL_DAYS,
     N_RL_SLOTS,
     apply_pooled_coefs,
+    pv_algorithm_from_counts,
     survey_utility_term,
 )
 from vani_env import PARAMS_DIR
@@ -40,17 +41,30 @@ N_RL_PV_SLOTS = N_RL_DAYS * N_RL_SLOTS  # 12
 _SUNDAY_DOW = 7
 
 
+def _load_std_params(work_dir=None):
+    with open(Path(work_dir or PARAMS_DIR) / "std_params.json", encoding="utf-8") as f:
+        return json.load(f)
+
+
 def load_pooled_coefs(work_dir=None):
     p = Path(work_dir or PARAMS_DIR) / "Ew_pooled_linear_coefs.json"
     with open(p, encoding="utf-8") as f:
         return {k: float(v) for k, v in json.load(f).items()}
 
 
-def rct_pv_sum(slot_pv):
-    """Mon–Sat pageview mean (12 slots / 12). Extra Sunday slots are ignored."""
+def rct_pv_sum(slot_pv, missing_value=None):
+    """Mon–Sat pageview mean (12 slots / 12). Extra Sunday slots are ignored.
+
+    ``missing_value``: value of a missing slot (the algorithm uses the
+    standardized zero count). ``None`` keeps the earlier rule (a missing slot
+    adds 0 to the sum), used only for the frozen STE policy.
+    """
     v = np.asarray(slot_pv, dtype=float).ravel()
     if v.size >= N_RL_PV_SLOTS:
         v = v[:N_RL_PV_SLOTS]
+    if missing_value is not None:
+        v = np.concatenate([v, np.full(max(N_RL_PV_SLOTS - v.size, 0), np.nan)])
+        return float(np.sum(np.where(np.isfinite(v), v, float(missing_value))) / N_RL_PV_SLOTS)
     if v.size == 0 or not np.any(np.isfinite(v)):
         return 0.0
     return float(np.nansum(v) / N_RL_PV_SLOTS)
@@ -89,7 +103,10 @@ def weekly_Ew_predictor_table(
         half_j_close = survey_utility_term(j_w, u1, u2)
 
         rl = g.loc[g["dow"] != _SUNDAY_DOW]
-        pv_arr = rl["HourlyPageviewCount_norm"].to_numpy(dtype=float)
+        # Algorithm-scale page views from raw counts (missing = zero count).
+        pv_arr = pv_algorithm_from_counts(
+            pd.to_numeric(rl["HourlyPageviewCount"], errors="coerce").to_numpy(dtype=float),
+            _load_std_params())
         pv_sum = rct_pv_sum(pv_arr)
 
         fw_daily, pj_daily = [], []
@@ -176,6 +193,7 @@ def compute_Ew_hat_from_week(
     dw_wk,
     dp_wk,
     baseline_offset=BASELINE_OFFSET,
+    pv_missing=None,
 ):
     """Approximate E_{w+1} from Ê_w, week ``sim_w`` Mon–Sat mediators, and this Sunday.
 
@@ -196,7 +214,7 @@ def compute_Ew_hat_from_week(
     half_j_close = survey_utility_term(J_close, u1, u2)
     slot_start = int(sim_w) * FOURSC_SLOTS_PER_WEEK
     slot_stop = int(sim_w + 1) * FOURSC_SLOTS_PER_WEEK
-    pv_sum = rct_pv_sum(pageViewNext4HourAll[slot_start:slot_stop])
+    pv_sum = rct_pv_sum(pageViewNext4HourAll[slot_start:slot_stop], missing_value=pv_missing)
     fw_sum = rct_daily_sum(dw_wk)
     pj_sum = rct_daily_sum(dp_wk)
     return apply_pooled_coefs(

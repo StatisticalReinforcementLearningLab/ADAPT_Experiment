@@ -35,7 +35,8 @@ RL reward shaping (legacy JSON) -> mu_0_reward, Sigma_0_reward, sigma2_reward
 RL redistribution, Stage 1      -> reward_redistribution.daily_mediators
    AA/FW/PJ daily; slot SC/PV on ``build_foursc_stage1_phi`` (A×[1, t])
 RL redistribution, Stage 2 V4   -> reward_redistribution.redistribution.v4
-   20-d ψ: realized next_me + AA/FW/PJ/SC hats (no next_my / PV_hat).
+   ψ: PV_hat + AA/FW/PJ/SC hats (both decision-time mediators fitted; the
+   column after the context keeps the historical tag ``psi_has_next_me``).
    y = Y + γ̄ E_{w+1} − E_w. Used by V6 and V6+leftover.
 
 RL Q (no TD modify, weekly CAE)
@@ -931,6 +932,18 @@ def fit_pf_priors(df_fit: pd.DataFrame) -> Dict[str, Any]:
 # ──────────────────────────────────────────────────────────────────
 # 2. Per-user phi_action / phi_rs / phi_bottleneck row builders
 # ──────────────────────────────────────────────────────────────────
+_STD_PARAMS_CACHE = {}
+
+
+def _std_params() -> dict:
+    """``std_params.json`` of the parameter folder (cached)."""
+    key = str(WORK_DIR)
+    if key not in _STD_PARAMS_CACHE:
+        with open(WORK_DIR / "std_params.json", encoding="utf-8") as f:
+            _STD_PARAMS_CACHE[key] = json.load(f)
+    return _STD_PARAMS_CACHE[key]
+
+
 def _build_rl_context_vector_from_row(row) -> np.ndarray:
     """Match ``experiment.build_rl_context_vector`` (length ``N_RL_CONTEXT``).
     """
@@ -957,12 +970,22 @@ def _user_weekly_tensors(dat: pd.DataFrame) -> Dict[str, np.ndarray]:
         dat = dat.iloc[: first_ineligible * K_SLOTS_WEEK].copy()
     n_w = len(dat) // K_SLOTS_WEEK
 
+    # Page views on the algorithm scale: log(1+x) standardized over all counts
+    # (``HourlyPageviewCount_all_*`` in std_params.json), as in the trial.
+    raw_pv = pd.to_numeric(dat["HourlyPageviewCount"], errors="coerce").to_numpy(dtype=float)
+    std = _std_params()
+    dat["pv_algorithm"] = np.where(
+        np.isfinite(raw_pv),
+        (np.log1p(np.maximum(raw_pv, 0.0)) - float(std["HourlyPageviewCount_all_shift"]))
+        / float(std["HourlyPageviewCount_all_scale"]),
+        np.nan,
+    )
     cols = [
         "YesterdayStepCount_norm", "prior2hour_step_norm",
         "recent_burden_norm", "active_status_fraction_7days",
         "Interacted_7d_walk",
         "anticipated_affect_yesterday_norm",
-        "4hour_step_norm", "HourlyPageviewCount_norm",
+        "4hour_step_norm", "pv_algorithm",
         "morning_wearing", "daily_present",
         "anticipated_affect_norm",
         "perceived_utility_lastweek", "CAE_avg_lastweek_norm",
@@ -1016,8 +1039,8 @@ def _user_weekly_tensors(dat: pd.DataFrame) -> Dict[str, np.ndarray]:
             M_Y_week[k, d - 1, 1] = float(dat["4hour_step_norm"].iloc[afternoon_slot])
             M_Y_week[k, d - 1, 2] = float(dat["anticipated_affect_norm"].iloc[morning_slot])
 
-            M_E_week[k, d - 1, 0] = float(dat["HourlyPageviewCount_norm"].iloc[morning_slot])
-            M_E_week[k, d - 1, 1] = float(dat["HourlyPageviewCount_norm"].iloc[afternoon_slot])
+            M_E_week[k, d - 1, 0] = float(dat["pv_algorithm"].iloc[morning_slot])
+            M_E_week[k, d - 1, 1] = float(dat["pv_algorithm"].iloc[afternoon_slot])
             M_E_week[k, d - 1, 2] = float(dat["morning_wearing"].iloc[morning_slot])
             M_E_week[k, d - 1, 3] = float(dat["daily_present"].iloc[morning_slot])
 
@@ -2011,12 +2034,13 @@ def _phi_action_names() -> list[str]:
 
 
 def _phi_daily_mediator_names() -> list[str]:
-    """Names for ``build_daily_mediator_phi`` (no state-only slot/weekday)."""
+    """Names for ``build_daily_mediator_phi`` (no state-only slot; weekend kept)."""
     return (
         ["intercept", "E_w", "b_hat", "b_tilde"]
         + _rl_my_names()
         + _rl_me_names()
         + _rl_context_names()
+        + ["weekday_vs_weekend"]
         + ["A", "A*E_w", "A*b_hat", "A*b_tilde"]
         + [f"A*{name}" for name in _rl_context_names()]
         + ["A*slot_pm"]

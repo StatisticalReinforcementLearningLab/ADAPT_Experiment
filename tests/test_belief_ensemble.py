@@ -434,6 +434,8 @@ def test_noise_variance_rule():
     y = X @ np.array([0.5, -0.3, 0.2]) + 0.3 * rng.standard_normal(400)
     mu, S = np.zeros(3), np.eye(3)
     assert be.noise_variance(X[:0], y[:0], mu, S, 0.7) == 0.7           # no response
+    # A failed search keeps the previous estimate.
+    assert be.noise_variance(X, y * np.nan, mu, S, 1.0, fallback=0.3) == 0.3
     assert be.noise_variance(X, y, mu, S, 1.0) == pytest.approx(0.09, rel=0.2)
     one = be.noise_variance(X[:1], y[:1] * 0.0, mu, S, 1.0)             # no collapse
     assert 0.3 < one < 1.0
@@ -476,3 +478,26 @@ def test_ffbs_draws_have_the_smoothing_distribution():
     y1 = captured["prev"][1]           # draws of Y_1 (record 1 starts at Y_1)
     assert y1.mean() == pytest.approx(ms1, abs=4 * np.sqrt(Ps1 / rt.K) + 1e-3)
     assert y1.var() == pytest.approx(Ps1, rel=0.05)
+
+
+def test_grid_draw_matches_rejection_when_most_mass_is_outside(monkeypatch):
+    """Acceptance about 2%: the grid draw reproduces the restricted moments."""
+    monkeypatch.setattr(be, "_REJECTION_ROUNDS", 0)
+    rng = np.random.default_rng(51)
+    th_sc, th_aa = true_parameters()["SC"].copy(), true_parameters()["AA"].copy()
+    L = be.stability_rows(th_sc, th_aa)[0]
+    mean = np.array([0.2, 0.9, 0.5, 0.4])
+    M = rng.standard_normal((4, 4))
+    cov = 0.06 * (M @ M.T / 4 + 0.5 * np.eye(4))
+    n = 3000
+    draws = be._draw_linear_truncated(rng, np.tile(mean, (n, 1)), cov, L, 0.95)
+    assert np.all(np.abs(draws @ L.T) <= 0.95 + 1e-9)
+    raw = rng.multivariate_normal(mean, cov, size=2_000_000)
+    keep = raw[np.all(np.abs(raw @ L.T) <= 0.95, axis=1)]
+    assert 0.005 < keep.shape[0] / raw.shape[0] < 0.2
+    se = keep.std(axis=0) / np.sqrt(n)
+    assert np.all(np.abs(draws.mean(axis=0) - keep.mean(axis=0)) < 5 * se + 0.005)
+    assert np.allclose(draws.std(axis=0), keep.std(axis=0), rtol=0.08)
+    corr_d = np.corrcoef(draws.T)[np.triu_indices(4, 1)]
+    corr_k = np.corrcoef(keep.T)[np.triu_indices(4, 1)]
+    assert np.allclose(corr_d, corr_k, atol=0.06)

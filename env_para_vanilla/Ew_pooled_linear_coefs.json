@@ -1,7 +1,7 @@
 {
-  "intercept": 0.75,
+  "intercept": 0.757,
   "E_lag": 0.27,
-  "PV_sum": -0.003,
+  "PV_sum": -0.004,
   "FW_sum": 0.171,
   "PJ_sum": -0.017,
   "J_close": -1.625,

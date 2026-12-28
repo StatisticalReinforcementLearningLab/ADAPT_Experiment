@@ -42,80 +42,83 @@
 
 | prior_family | model | block | index | feature | prior_mean | prior_variance |
 | --- | --- | --- | --- | --- | --- | --- |
-| RL | reward_shaping | eta | 0 | intercept | 0.004106 | 0.006539 |
-| RL | reward_shaping | eta | 1 | weekday_vs_weekend | 0.000684 | 0.000182 |
-| RL | reward_shaping | eta | 2 | slot_pm | 0.002053 | 0.001635 |
-| RL | reward_shaping | eta | 3 | E_w | 0.050884 | 0.002109 |
-| RL | reward_shaping | eta | 4 | b_hat | 0.062552 | 0.003775 |
+| RL | reward_shaping | eta | 0 | intercept | 7.479106e-05 | 0.009267 |
+| RL | reward_shaping | eta | 1 | weekday_vs_weekend | 1.246518e-05 | 0.000257 |
+| RL | reward_shaping | eta | 2 | slot_pm | 3.739553e-05 | 0.002317 |
+| RL | reward_shaping | eta | 3 | E_w | 0.050884 | 0.002208 |
+| RL | reward_shaping | eta | 4 | b_hat | 0.062552 | 0.003463 |
 | RL | reward_shaping | eta | 5 | b_tilde | 0.000000 | 1.000000 |
-| RL | reward_shaping | eta | 6 | M_Y_anticipated_affect_ewma | 0.076013 | 0.005256 |
-| RL | reward_shaping | eta | 7 | M_Y_fourSC_ewma | 0.003420 | 0.004973 |
-| RL | reward_shaping | eta | 8 | M_E_pageview_ewma | 0.002316 | 0.001999 |
-| RL | reward_shaping | eta | 9 | M_E_fitbit_wear_ewma | -0.017050 | 0.006200 |
-| RL | reward_shaping | eta | 10 | M_E_survey_complete_ewma | 0.025127 | 0.004221 |
-| RL | reward_shaping | eta | 11 | yesterday_step_count | -0.000277 | 0.010278 |
-| RL | reward_shaping | eta | 12 | prior2hour_step_count | -0.029060 | 0.012425 |
-| RL | reward_shaping | eta | 13 | walk_interaction_7d | -0.015682 | 0.011674 |
-| RL | redistribution_stage1_AA | eta | 0 | intercept | 0.189568 | 0.012666 |
-| RL | redistribution_stage1_AA | eta | 1 | E_w | 0.003938 | 0.001964 |
-| RL | redistribution_stage1_AA | eta | 2 | b_hat | 0.094351 | 0.002867 |
+| RL | reward_shaping | eta | 6 | M_Y_anticipated_affect_ewma | 0.076012 | 0.005820 |
+| RL | reward_shaping | eta | 7 | M_Y_fourSC_ewma | 0.003420 | 0.005374 |
+| RL | reward_shaping | eta | 8 | M_E_pageview_ewma | 0.003129 | 0.003548 |
+| RL | reward_shaping | eta | 9 | M_E_fitbit_wear_ewma | -0.017050 | 0.005490 |
+| RL | reward_shaping | eta | 10 | M_E_survey_complete_ewma | 0.025127 | 0.004130 |
+| RL | reward_shaping | eta | 11 | yesterday_step_count | -0.000277 | 0.009285 |
+| RL | reward_shaping | eta | 12 | prior2hour_step_count | -0.029060 | 0.011365 |
+| RL | reward_shaping | eta | 13 | walk_interaction_7d | -0.015683 | 0.011448 |
+| RL | redistribution_stage1_AA | eta | 0 | intercept | 0.149133 | 0.012891 |
+| RL | redistribution_stage1_AA | eta | 1 | E_w | 0.004511 | 0.002047 |
+| RL | redistribution_stage1_AA | eta | 2 | b_hat | 0.097451 | 0.002745 |
 | RL | redistribution_stage1_AA | eta | 3 | b_tilde | 0.000000 | 1.000000 |
-| RL | redistribution_stage1_AA | eta | 4 | M_Y_anticipated_affect_ewma | 0.227597 | 0.002720 |
-| RL | redistribution_stage1_AA | eta | 5 | M_Y_fourSC_ewma | -0.010701 | 0.001878 |
-| RL | redistribution_stage1_AA | eta | 6 | M_E_pageview_ewma | 0.019923 | 0.000356 |
-| RL | redistribution_stage1_AA | eta | 7 | M_E_fitbit_wear_ewma | -0.007555 | 0.001045 |
-| RL | redistribution_stage1_AA | eta | 8 | M_E_survey_complete_ewma | -0.032393 | 0.001221 |
-| RL | redistribution_stage1_AA | eta | 9 | yesterday_step_count | 0.013712 | 0.000953 |
-| RL | redistribution_stage1_AA | eta | 10 | prior2hour_step_count | 0.007413 | 0.000519 |
-| RL | redistribution_stage1_AA | eta | 11 | walk_interaction_7d | 0.006147 | 0.001648 |
-| RL | redistribution_stage1_AA | eta | 12 | A | 0.004432 | 0.001046 |
-| RL | redistribution_stage1_AA | eta | 13 | A*E_w | -0.000647 | 0.000916 |
-| RL | redistribution_stage1_AA | eta | 14 | A*b_hat | 1.401931e-05 | 0.001846 |
-| RL | redistribution_stage1_AA | eta | 15 | A*b_tilde | 0.000000 | 1.000000 |
-| RL | redistribution_stage1_AA | eta | 16 | A*yesterday_step_count | -0.004890 | 0.002101 |
-| RL | redistribution_stage1_AA | eta | 17 | A*prior2hour_step_count | 0.009842 | 0.000632 |
-| RL | redistribution_stage1_AA | eta | 18 | A*walk_interaction_7d | -0.011591 | 0.001001 |
-| RL | redistribution_stage1_AA | eta | 19 | A*slot_pm | 0.005234 | 0.001444 |
-| RL | redistribution_stage1_FW | eta | 0 | intercept | 0.272985 | 0.039470 |
-| RL | redistribution_stage1_FW | eta | 1 | E_w | 0.032228 | 0.011245 |
-| RL | redistribution_stage1_FW | eta | 2 | b_hat | 0.010267 | 0.011388 |
+| RL | redistribution_stage1_AA | eta | 4 | M_Y_anticipated_affect_ewma | 0.213933 | 0.002322 |
+| RL | redistribution_stage1_AA | eta | 5 | M_Y_fourSC_ewma | -0.009340 | 0.001988 |
+| RL | redistribution_stage1_AA | eta | 6 | M_E_pageview_ewma | -0.003283 | 0.000503 |
+| RL | redistribution_stage1_AA | eta | 7 | M_E_fitbit_wear_ewma | -0.009786 | 0.001028 |
+| RL | redistribution_stage1_AA | eta | 8 | M_E_survey_complete_ewma | -0.037334 | 0.001029 |
+| RL | redistribution_stage1_AA | eta | 9 | yesterday_step_count | 0.014310 | 0.001109 |
+| RL | redistribution_stage1_AA | eta | 10 | prior2hour_step_count | 0.009978 | 0.000458 |
+| RL | redistribution_stage1_AA | eta | 11 | walk_interaction_7d | 0.030662 | 0.001545 |
+| RL | redistribution_stage1_AA | eta | 12 | weekday_vs_weekend | -0.017958 | 0.000506 |
+| RL | redistribution_stage1_AA | eta | 13 | A | 0.004817 | 0.001066 |
+| RL | redistribution_stage1_AA | eta | 14 | A*E_w | -0.000184 | 0.000913 |
+| RL | redistribution_stage1_AA | eta | 15 | A*b_hat | 0.001041 | 0.001873 |
+| RL | redistribution_stage1_AA | eta | 16 | A*b_tilde | 0.000000 | 1.000000 |
+| RL | redistribution_stage1_AA | eta | 17 | A*yesterday_step_count | -0.004232 | 0.002203 |
+| RL | redistribution_stage1_AA | eta | 18 | A*prior2hour_step_count | 0.008021 | 0.000651 |
+| RL | redistribution_stage1_AA | eta | 19 | A*walk_interaction_7d | -0.000291 | 0.000962 |
+| RL | redistribution_stage1_AA | eta | 20 | A*slot_pm | 0.001012 | 0.001178 |
+| RL | redistribution_stage1_FW | eta | 0 | intercept | 0.190906 | 0.041738 |
+| RL | redistribution_stage1_FW | eta | 1 | E_w | 0.033786 | 0.010863 |
+| RL | redistribution_stage1_FW | eta | 2 | b_hat | 0.017133 | 0.011830 |
 | RL | redistribution_stage1_FW | eta | 3 | b_tilde | 0.000000 | 1.000000 |
-| RL | redistribution_stage1_FW | eta | 4 | M_Y_anticipated_affect_ewma | -0.051919 | 0.018487 |
-| RL | redistribution_stage1_FW | eta | 5 | M_Y_fourSC_ewma | -0.049532 | 0.016088 |
-| RL | redistribution_stage1_FW | eta | 6 | M_E_pageview_ewma | 0.041456 | 0.001220 |
-| RL | redistribution_stage1_FW | eta | 7 | M_E_fitbit_wear_ewma | 0.235676 | 0.017090 |
-| RL | redistribution_stage1_FW | eta | 8 | M_E_survey_complete_ewma | -0.029206 | 0.010826 |
-| RL | redistribution_stage1_FW | eta | 9 | yesterday_step_count | 0.048710 | 0.006625 |
-| RL | redistribution_stage1_FW | eta | 10 | prior2hour_step_count | -0.005229 | 0.007737 |
-| RL | redistribution_stage1_FW | eta | 11 | walk_interaction_7d | 0.043392 | 0.023550 |
-| RL | redistribution_stage1_FW | eta | 12 | A | 0.040473 | 0.015759 |
-| RL | redistribution_stage1_FW | eta | 13 | A*E_w | -0.015563 | 0.007446 |
-| RL | redistribution_stage1_FW | eta | 14 | A*b_hat | -0.005021 | 0.010971 |
-| RL | redistribution_stage1_FW | eta | 15 | A*b_tilde | 0.000000 | 1.000000 |
-| RL | redistribution_stage1_FW | eta | 16 | A*yesterday_step_count | -0.008208 | 0.018576 |
-| RL | redistribution_stage1_FW | eta | 17 | A*prior2hour_step_count | -0.001194 | 0.013051 |
-| RL | redistribution_stage1_FW | eta | 18 | A*walk_interaction_7d | -0.047853 | 0.024143 |
-| RL | redistribution_stage1_FW | eta | 19 | A*slot_pm | 0.001957 | 0.017450 |
-| RL | redistribution_stage1_PJ | eta | 0 | intercept | 0.131858 | 0.026674 |
-| RL | redistribution_stage1_PJ | eta | 1 | E_w | -0.013278 | 0.012199 |
-| RL | redistribution_stage1_PJ | eta | 2 | b_hat | 0.033261 | 0.013678 |
+| RL | redistribution_stage1_FW | eta | 4 | M_Y_anticipated_affect_ewma | -0.080567 | 0.018594 |
+| RL | redistribution_stage1_FW | eta | 5 | M_Y_fourSC_ewma | -0.047799 | 0.017518 |
+| RL | redistribution_stage1_FW | eta | 6 | M_E_pageview_ewma | 0.007078 | 0.002380 |
+| RL | redistribution_stage1_FW | eta | 7 | M_E_fitbit_wear_ewma | 0.228352 | 0.017906 |
+| RL | redistribution_stage1_FW | eta | 8 | M_E_survey_complete_ewma | -0.039094 | 0.009778 |
+| RL | redistribution_stage1_FW | eta | 9 | yesterday_step_count | 0.050442 | 0.006299 |
+| RL | redistribution_stage1_FW | eta | 10 | prior2hour_step_count | -0.001260 | 0.005785 |
+| RL | redistribution_stage1_FW | eta | 11 | walk_interaction_7d | 0.085177 | 0.022990 |
+| RL | redistribution_stage1_FW | eta | 12 | weekday_vs_weekend | -0.020263 | 0.008061 |
+| RL | redistribution_stage1_FW | eta | 13 | A | 0.042607 | 0.014446 |
+| RL | redistribution_stage1_FW | eta | 14 | A*E_w | -0.015399 | 0.008399 |
+| RL | redistribution_stage1_FW | eta | 15 | A*b_hat | -0.003902 | 0.011412 |
+| RL | redistribution_stage1_FW | eta | 16 | A*b_tilde | 0.000000 | 1.000000 |
+| RL | redistribution_stage1_FW | eta | 17 | A*yesterday_step_count | -0.007296 | 0.019320 |
+| RL | redistribution_stage1_FW | eta | 18 | A*prior2hour_step_count | -0.004141 | 0.010790 |
+| RL | redistribution_stage1_FW | eta | 19 | A*walk_interaction_7d | -0.030096 | 0.023786 |
+| RL | redistribution_stage1_FW | eta | 20 | A*slot_pm | -0.005444 | 0.013256 |
+| RL | redistribution_stage1_PJ | eta | 0 | intercept | 0.101837 | 0.031382 |
+| RL | redistribution_stage1_PJ | eta | 1 | E_w | -0.012759 | 0.012400 |
+| RL | redistribution_stage1_PJ | eta | 2 | b_hat | 0.035694 | 0.014181 |
 | RL | redistribution_stage1_PJ | eta | 3 | b_tilde | 0.000000 | 1.000000 |
-| RL | redistribution_stage1_PJ | eta | 4 | M_Y_anticipated_affect_ewma | -0.097926 | 0.024073 |
-| RL | redistribution_stage1_PJ | eta | 5 | M_Y_fourSC_ewma | -0.014326 | 0.019232 |
-| RL | redistribution_stage1_PJ | eta | 6 | M_E_pageview_ewma | 0.014877 | 0.001875 |
-| RL | redistribution_stage1_PJ | eta | 7 | M_E_fitbit_wear_ewma | 0.036625 | 0.014266 |
-| RL | redistribution_stage1_PJ | eta | 8 | M_E_survey_complete_ewma | 0.152354 | 0.011489 |
-| RL | redistribution_stage1_PJ | eta | 9 | yesterday_step_count | 0.017498 | 0.019120 |
-| RL | redistribution_stage1_PJ | eta | 10 | prior2hour_step_count | 0.026826 | 0.004530 |
-| RL | redistribution_stage1_PJ | eta | 11 | walk_interaction_7d | 0.191081 | 0.032639 |
-| RL | redistribution_stage1_PJ | eta | 12 | A | -0.008552 | 0.016459 |
-| RL | redistribution_stage1_PJ | eta | 13 | A*E_w | 0.012951 | 0.014123 |
-| RL | redistribution_stage1_PJ | eta | 14 | A*b_hat | -0.000959 | 0.023360 |
-| RL | redistribution_stage1_PJ | eta | 15 | A*b_tilde | 0.000000 | 1.000000 |
-| RL | redistribution_stage1_PJ | eta | 16 | A*yesterday_step_count | 0.004791 | 0.024950 |
-| RL | redistribution_stage1_PJ | eta | 17 | A*prior2hour_step_count | -0.004400 | 0.010870 |
-| RL | redistribution_stage1_PJ | eta | 18 | A*walk_interaction_7d | -0.024013 | 0.019893 |
-| RL | redistribution_stage1_PJ | eta | 19 | A*slot_pm | -0.006949 | 0.017929 |
+| RL | redistribution_stage1_PJ | eta | 4 | M_Y_anticipated_affect_ewma | -0.108316 | 0.023877 |
+| RL | redistribution_stage1_PJ | eta | 5 | M_Y_fourSC_ewma | -0.013484 | 0.020203 |
+| RL | redistribution_stage1_PJ | eta | 6 | M_E_pageview_ewma | -0.000169 | 0.003741 |
+| RL | redistribution_stage1_PJ | eta | 7 | M_E_fitbit_wear_ewma | 0.034442 | 0.014814 |
+| RL | redistribution_stage1_PJ | eta | 8 | M_E_survey_complete_ewma | 0.148713 | 0.010993 |
+| RL | redistribution_stage1_PJ | eta | 9 | yesterday_step_count | 0.018051 | 0.017908 |
+| RL | redistribution_stage1_PJ | eta | 10 | prior2hour_step_count | 0.028480 | 0.004743 |
+| RL | redistribution_stage1_PJ | eta | 11 | walk_interaction_7d | 0.207940 | 0.033852 |
+| RL | redistribution_stage1_PJ | eta | 12 | weekday_vs_weekend | -0.009317 | 0.006076 |
+| RL | redistribution_stage1_PJ | eta | 13 | A | -0.007926 | 0.016989 |
+| RL | redistribution_stage1_PJ | eta | 14 | A*E_w | 0.013110 | 0.013852 |
+| RL | redistribution_stage1_PJ | eta | 15 | A*b_hat | -0.000389 | 0.022761 |
+| RL | redistribution_stage1_PJ | eta | 16 | A*b_tilde | 0.000000 | 1.000000 |
+| RL | redistribution_stage1_PJ | eta | 17 | A*yesterday_step_count | 0.005185 | 0.025210 |
+| RL | redistribution_stage1_PJ | eta | 18 | A*prior2hour_step_count | -0.005641 | 0.010696 |
+| RL | redistribution_stage1_PJ | eta | 19 | A*walk_interaction_7d | -0.016572 | 0.020754 |
+| RL | redistribution_stage1_PJ | eta | 20 | A*slot_pm | -0.009962 | 0.017623 |
 | RL | redistribution_stage1_SC | eta | 0 | intercept | -0.018824 | 0.220666 |
 | RL | redistribution_stage1_SC | eta | 1 | weekday_vs_weekend | -0.006719 | 0.024874 |
 | RL | redistribution_stage1_SC | eta | 2 | slot_pm | -0.079543 | 0.083368 |
@@ -127,200 +130,198 @@
 | RL | redistribution_stage1_SC | eta | 8 | walk_interaction_7d | 0.250246 | 0.043380 |
 | RL | redistribution_stage1_SC | eta | 9 | A | -0.080746 | 0.016881 |
 | RL | redistribution_stage1_SC | eta | 10 | A*slot_pm | 0.045560 | 0.022494 |
-| RL | redistribution_stage1_PV | eta | 0 | intercept | -2.865945 | 0.492975 |
-| RL | redistribution_stage1_PV | eta | 1 | weekday_vs_weekend | -0.083475 | 0.143555 |
-| RL | redistribution_stage1_PV | eta | 2 | slot_pm | -0.099210 | 0.215748 |
-| RL | redistribution_stage1_PV | eta | 3 | E_w | 0.020584 | 0.224398 |
-| RL | redistribution_stage1_PV | eta | 4 | b_hat | 0.023320 | 0.449875 |
+| RL | redistribution_stage1_PV | eta | 0 | intercept | -0.478312 | 0.139565 |
+| RL | redistribution_stage1_PV | eta | 1 | weekday_vs_weekend | -0.061429 | 0.080190 |
+| RL | redistribution_stage1_PV | eta | 2 | slot_pm | -0.072070 | 0.118638 |
+| RL | redistribution_stage1_PV | eta | 3 | E_w | 0.016456 | 0.078813 |
+| RL | redistribution_stage1_PV | eta | 4 | b_hat | 0.016899 | 0.142521 |
 | RL | redistribution_stage1_PV | eta | 5 | b_tilde | 0.000000 | 1.000000 |
-| RL | redistribution_stage1_PV | eta | 6 | yesterday_step_count | 0.049160 | 0.187439 |
-| RL | redistribution_stage1_PV | eta | 7 | prior2hour_step_count | 0.089397 | 0.051111 |
-| RL | redistribution_stage1_PV | eta | 8 | walk_interaction_7d | 1.125516 | 0.356562 |
-| RL | redistribution_stage1_PV | eta | 9 | A | 0.493171 | 0.372317 |
-| RL | redistribution_stage1_PV | eta | 10 | A*slot_pm | 0.071064 | 0.115433 |
-| RL | redistribution_stage2_v4 | eta | 0 | redistribution_stage2_v4_coef_0 | -0.061102 | 0.004280 |
-| RL | redistribution_stage2_v4 | eta | 1 | redistribution_stage2_v4_coef_1 | -0.010184 | 0.000119 |
-| RL | redistribution_stage2_v4 | eta | 2 | redistribution_stage2_v4_coef_2 | -0.031054 | 0.001245 |
-| RL | redistribution_stage2_v4 | eta | 3 | redistribution_stage2_v4_coef_3 | 0.057310 | 0.002347 |
-| RL | redistribution_stage2_v4 | eta | 4 | redistribution_stage2_v4_coef_4 | 0.000000 | 1.000000 |
-| RL | redistribution_stage2_v4 | eta | 5 | redistribution_stage2_v4_coef_5 | 0.083875 | 0.003528 |
-| RL | redistribution_stage2_v4 | eta | 6 | redistribution_stage2_v4_coef_6 | 0.015766 | 0.003946 |
-| RL | redistribution_stage2_v4 | eta | 7 | redistribution_stage2_v4_coef_7 | 0.003102 | 0.002516 |
-| RL | redistribution_stage2_v4 | eta | 8 | redistribution_stage2_v4_coef_8 | -0.073385 | 0.004981 |
-| RL | redistribution_stage2_v4 | eta | 9 | redistribution_stage2_v4_coef_9 | 0.043324 | 0.003616 |
-| RL | redistribution_stage2_v4 | eta | 10 | redistribution_stage2_v4_coef_10 | -0.058875 | 0.004806 |
-| RL | redistribution_stage2_v4 | eta | 11 | redistribution_stage2_v4_coef_11 | -0.053939 | 0.009276 |
-| RL | redistribution_stage2_v4 | eta | 12 | redistribution_stage2_v4_coef_12 | -0.033291 | 0.011436 |
-| RL | redistribution_stage2_v4 | eta | 13 | redistribution_stage2_v4_coef_13 | -0.011950 | 0.002889 |
-| RL | redistribution_stage2_v4 | eta | 14 | redistribution_stage2_v4_coef_14 | 0.031441 | 0.000378 |
-| RL | redistribution_stage2_v4 | eta | 15 | redistribution_stage2_v4_coef_15 | 0.239105 | 0.003433 |
-| RL | redistribution_stage2_v4 | eta | 16 | redistribution_stage2_v4_coef_16 | -0.045964 | 0.005181 |
-| RL | redistribution_stage2_v4 | eta | 17 | redistribution_stage2_v4_coef_17 | 0.092550 | 0.002026 |
-| RL | redistribution_stage2_v4_cae | eta | 0 | redistribution_stage2_v4_cae_coef_0 | -0.036894 | 0.002077 |
-| RL | redistribution_stage2_v4_cae | eta | 1 | redistribution_stage2_v4_cae_coef_1 | -0.006149 | 5.769752e-05 |
-| RL | redistribution_stage2_v4_cae | eta | 2 | redistribution_stage2_v4_cae_coef_2 | 0.007463 | 0.000672 |
-| RL | redistribution_stage2_v4_cae | eta | 3 | redistribution_stage2_v4_cae_coef_3 | 0.055283 | 0.001072 |
-| RL | redistribution_stage2_v4_cae | eta | 4 | redistribution_stage2_v4_cae_coef_4 | 0.000000 | 1.000000 |
-| RL | redistribution_stage2_v4_cae | eta | 5 | redistribution_stage2_v4_cae_coef_5 | 0.087992 | 0.002526 |
-| RL | redistribution_stage2_v4_cae | eta | 6 | redistribution_stage2_v4_cae_coef_6 | 0.011668 | 0.002523 |
-| RL | redistribution_stage2_v4_cae | eta | 7 | redistribution_stage2_v4_cae_coef_7 | -0.004164 | 0.001299 |
-| RL | redistribution_stage2_v4_cae | eta | 8 | redistribution_stage2_v4_cae_coef_8 | -0.051993 | 0.003199 |
-| RL | redistribution_stage2_v4_cae | eta | 9 | redistribution_stage2_v4_cae_coef_9 | 0.004150 | 0.001712 |
-| RL | redistribution_stage2_v4_cae | eta | 10 | redistribution_stage2_v4_cae_coef_10 | -0.080348 | 0.002126 |
-| RL | redistribution_stage2_v4_cae | eta | 11 | redistribution_stage2_v4_cae_coef_11 | -0.064352 | 0.004032 |
-| RL | redistribution_stage2_v4_cae | eta | 12 | redistribution_stage2_v4_cae_coef_12 | -0.066862 | 0.005609 |
-| RL | redistribution_stage2_v4_cae | eta | 13 | redistribution_stage2_v4_cae_coef_13 | 0.001779 | 0.001800 |
-| RL | redistribution_stage2_v4_cae | eta | 14 | redistribution_stage2_v4_cae_coef_14 | -0.026103 | 0.000235 |
-| RL | redistribution_stage2_v4_cae | eta | 15 | redistribution_stage2_v4_cae_coef_15 | 0.137671 | 0.001696 |
-| RL | redistribution_stage2_v4_cae | eta | 16 | redistribution_stage2_v4_cae_coef_16 | 0.091969 | 0.003065 |
-| RL | redistribution_stage2_v4_cae | eta | 17 | redistribution_stage2_v4_cae_coef_17 | 0.136875 | 0.000808 |
-| RL | q_no_td_modify | beta | 0 | intercept | 0.096594 | 0.120515 |
-| RL | q_no_td_modify | beta | 1 | weekday_vs_weekend | -0.048600 | 0.064909 |
-| RL | q_no_td_modify | beta | 2 | slot_pm | -0.002671 | 0.002843 |
-| RL | q_no_td_modify | beta | 3 | E_w | 0.010443 | 0.039179 |
-| RL | q_no_td_modify | beta | 4 | b_hat | 1.161304 | 0.064308 |
+| RL | redistribution_stage1_PV | eta | 6 | yesterday_step_count | 0.036371 | 0.080371 |
+| RL | redistribution_stage1_PV | eta | 7 | prior2hour_step_count | 0.066206 | 0.028519 |
+| RL | redistribution_stage1_PV | eta | 8 | walk_interaction_7d | 0.834407 | 0.163738 |
+| RL | redistribution_stage1_PV | eta | 9 | A | 0.366510 | 0.197465 |
+| RL | redistribution_stage1_PV | eta | 10 | A*slot_pm | 0.051179 | 0.062588 |
+| RL | redistribution_stage2_v4 | eta | 0 | redistribution_stage2_v4_coef_0 | -0.030567 | 0.007237 |
+| RL | redistribution_stage2_v4 | eta | 1 | redistribution_stage2_v4_coef_1 | -0.029492 | 0.002713 |
+| RL | redistribution_stage2_v4 | eta | 2 | redistribution_stage2_v4_coef_2 | 0.058342 | 0.002217 |
+| RL | redistribution_stage2_v4 | eta | 3 | redistribution_stage2_v4_coef_3 | 0.000000 | 1.000000 |
+| RL | redistribution_stage2_v4 | eta | 4 | redistribution_stage2_v4_coef_4 | 0.090435 | 0.004128 |
+| RL | redistribution_stage2_v4 | eta | 5 | redistribution_stage2_v4_coef_5 | 0.013257 | 0.004703 |
+| RL | redistribution_stage2_v4 | eta | 6 | redistribution_stage2_v4_coef_6 | 0.002954 | 0.003322 |
+| RL | redistribution_stage2_v4 | eta | 7 | redistribution_stage2_v4_coef_7 | -0.065005 | 0.004201 |
+| RL | redistribution_stage2_v4 | eta | 8 | redistribution_stage2_v4_coef_8 | 0.047876 | 0.004108 |
+| RL | redistribution_stage2_v4 | eta | 9 | redistribution_stage2_v4_coef_9 | -0.065225 | 0.006429 |
+| RL | redistribution_stage2_v4 | eta | 10 | redistribution_stage2_v4_coef_10 | -0.057696 | 0.006934 |
+| RL | redistribution_stage2_v4 | eta | 11 | redistribution_stage2_v4_coef_11 | -0.039476 | 0.004230 |
+| RL | redistribution_stage2_v4 | eta | 12 | redistribution_stage2_v4_coef_12 | -0.006209 | 0.010474 |
+| RL | redistribution_stage2_v4 | eta | 13 | redistribution_stage2_v4_coef_13 | 0.010629 | 0.000446 |
+| RL | redistribution_stage2_v4 | eta | 14 | redistribution_stage2_v4_coef_14 | 0.214470 | 0.002527 |
+| RL | redistribution_stage2_v4 | eta | 15 | redistribution_stage2_v4_coef_15 | -0.075242 | 0.004315 |
+| RL | redistribution_stage2_v4 | eta | 16 | redistribution_stage2_v4_coef_16 | 0.107997 | 0.002653 |
+| RL | redistribution_stage2_v4_cae | eta | 0 | redistribution_stage2_v4_cae_coef_0 | -0.033009 | 0.004285 |
+| RL | redistribution_stage2_v4_cae | eta | 1 | redistribution_stage2_v4_cae_coef_1 | 0.002797 | 0.001251 |
+| RL | redistribution_stage2_v4_cae | eta | 2 | redistribution_stage2_v4_cae_coef_2 | 0.059741 | 0.001224 |
+| RL | redistribution_stage2_v4_cae | eta | 3 | redistribution_stage2_v4_cae_coef_3 | 0.000000 | 1.000000 |
+| RL | redistribution_stage2_v4_cae | eta | 4 | redistribution_stage2_v4_cae_coef_4 | 0.092347 | 0.004005 |
+| RL | redistribution_stage2_v4_cae | eta | 5 | redistribution_stage2_v4_cae_coef_5 | 0.009746 | 0.003295 |
+| RL | redistribution_stage2_v4_cae | eta | 6 | redistribution_stage2_v4_cae_coef_6 | 0.004075 | 0.001405 |
+| RL | redistribution_stage2_v4_cae | eta | 7 | redistribution_stage2_v4_cae_coef_7 | -0.045198 | 0.002747 |
+| RL | redistribution_stage2_v4_cae | eta | 8 | redistribution_stage2_v4_cae_coef_8 | 0.008725 | 0.001595 |
+| RL | redistribution_stage2_v4_cae | eta | 9 | redistribution_stage2_v4_cae_coef_9 | -0.046305 | 0.004681 |
+| RL | redistribution_stage2_v4_cae | eta | 10 | redistribution_stage2_v4_cae_coef_10 | -0.044779 | 0.002006 |
+| RL | redistribution_stage2_v4_cae | eta | 11 | redistribution_stage2_v4_cae_coef_11 | -0.038625 | 0.002183 |
+| RL | redistribution_stage2_v4_cae | eta | 12 | redistribution_stage2_v4_cae_coef_12 | -0.014182 | 0.004481 |
+| RL | redistribution_stage2_v4_cae | eta | 13 | redistribution_stage2_v4_cae_coef_13 | -0.050078 | 0.000324 |
+| RL | redistribution_stage2_v4_cae | eta | 14 | redistribution_stage2_v4_cae_coef_14 | 0.117641 | 0.001276 |
+| RL | redistribution_stage2_v4_cae | eta | 15 | redistribution_stage2_v4_cae_coef_15 | 0.060649 | 0.002411 |
+| RL | redistribution_stage2_v4_cae | eta | 16 | redistribution_stage2_v4_cae_coef_16 | 0.075641 | 0.001652 |
+| RL | q_no_td_modify | beta | 0 | intercept | 0.099941 | 0.126046 |
+| RL | q_no_td_modify | beta | 1 | weekday_vs_weekend | -0.049682 | 0.066115 |
+| RL | q_no_td_modify | beta | 2 | slot_pm | -0.003834 | 0.003081 |
+| RL | q_no_td_modify | beta | 3 | E_w | 0.008567 | 0.037982 |
+| RL | q_no_td_modify | beta | 4 | b_hat | 1.164768 | 0.066578 |
 | RL | q_no_td_modify | beta | 5 | b_tilde | 0.000000 | 1.000000 |
-| RL | q_no_td_modify | beta | 6 | M_Y_anticipated_affect_ewma | 0.261508 | 0.008112 |
-| RL | q_no_td_modify | beta | 7 | M_Y_fourSC_ewma | -0.023429 | 0.002753 |
-| RL | q_no_td_modify | beta | 8 | M_E_pageview_ewma | 0.002590 | 0.000310 |
-| RL | q_no_td_modify | beta | 9 | M_E_fitbit_wear_ewma | -0.107483 | 0.006141 |
-| RL | q_no_td_modify | beta | 10 | M_E_survey_complete_ewma | -0.024649 | 0.007588 |
-| RL | q_no_td_modify | beta | 11 | yesterday_step_count | -0.030401 | 0.003128 |
-| RL | q_no_td_modify | beta | 12 | prior2hour_step_count | -0.012228 | 0.000864 |
-| RL | q_no_td_modify | beta | 13 | walk_interaction_7d | -0.083887 | 0.019214 |
-| RL | q_no_td_modify | beta | 14 | A | 0.012281 | 0.002378 |
-| RL | q_no_td_modify | beta | 15 | A*E_w | -0.007001 | 0.002482 |
-| RL | q_no_td_modify | beta | 16 | A*b_hat | 0.009457 | 0.000944 |
+| RL | q_no_td_modify | beta | 6 | M_Y_anticipated_affect_ewma | 0.259052 | 0.010790 |
+| RL | q_no_td_modify | beta | 7 | M_Y_fourSC_ewma | -0.023309 | 0.002881 |
+| RL | q_no_td_modify | beta | 8 | M_E_pageview_ewma | 0.006611 | 0.000831 |
+| RL | q_no_td_modify | beta | 9 | M_E_fitbit_wear_ewma | -0.111742 | 0.006269 |
+| RL | q_no_td_modify | beta | 10 | M_E_survey_complete_ewma | -0.026429 | 0.008025 |
+| RL | q_no_td_modify | beta | 11 | yesterday_step_count | -0.030799 | 0.003099 |
+| RL | q_no_td_modify | beta | 12 | prior2hour_step_count | -0.012301 | 0.000917 |
+| RL | q_no_td_modify | beta | 13 | walk_interaction_7d | -0.084698 | 0.017976 |
+| RL | q_no_td_modify | beta | 14 | A | 0.012344 | 0.002621 |
+| RL | q_no_td_modify | beta | 15 | A*E_w | -0.007062 | 0.002650 |
+| RL | q_no_td_modify | beta | 16 | A*b_hat | 0.009352 | 0.000967 |
 | RL | q_no_td_modify | beta | 17 | A*b_tilde | 0.000000 | 1.000000 |
-| RL | q_no_td_modify | beta | 18 | A*yesterday_step_count | 0.000551 | 0.002057 |
-| RL | q_no_td_modify | beta | 19 | A*prior2hour_step_count | 0.004051 | 0.000485 |
-| RL | q_no_td_modify | beta | 20 | A*walk_interaction_7d | -0.006705 | 0.001423 |
-| RL | q_no_td_modify | beta | 21 | A*weekday_vs_weekend | 0.009843 | 0.006098 |
-| RL | q_no_td_modify | beta | 22 | A*slot_pm | 0.000426 | 0.001952 |
-| RL | q_no_td_modify_g09 | beta | 0 | intercept | 0.137071 | 0.203863 |
-| RL | q_no_td_modify_g09 | beta | 1 | weekday_vs_weekend | -0.050444 | 0.207164 |
-| RL | q_no_td_modify_g09 | beta | 2 | slot_pm | -0.001254 | 0.008979 |
-| RL | q_no_td_modify_g09 | beta | 3 | E_w | 0.015354 | 0.074843 |
-| RL | q_no_td_modify_g09 | beta | 4 | b_hat | 1.560218 | 0.099597 |
+| RL | q_no_td_modify | beta | 18 | A*yesterday_step_count | 0.000556 | 0.002110 |
+| RL | q_no_td_modify | beta | 19 | A*prior2hour_step_count | 0.004161 | 0.000530 |
+| RL | q_no_td_modify | beta | 20 | A*walk_interaction_7d | -0.005697 | 0.001322 |
+| RL | q_no_td_modify | beta | 21 | A*weekday_vs_weekend | 0.009547 | 0.005985 |
+| RL | q_no_td_modify | beta | 22 | A*slot_pm | 0.000416 | 0.001902 |
+| RL | q_no_td_modify_g09 | beta | 0 | intercept | 0.141270 | 0.213146 |
+| RL | q_no_td_modify_g09 | beta | 1 | weekday_vs_weekend | -0.052351 | 0.208633 |
+| RL | q_no_td_modify_g09 | beta | 2 | slot_pm | -0.003210 | 0.009406 |
+| RL | q_no_td_modify_g09 | beta | 3 | E_w | 0.012719 | 0.073038 |
+| RL | q_no_td_modify_g09 | beta | 4 | b_hat | 1.567322 | 0.104417 |
 | RL | q_no_td_modify_g09 | beta | 5 | b_tilde | 0.000000 | 1.000000 |
-| RL | q_no_td_modify_g09 | beta | 6 | M_Y_anticipated_affect_ewma | 0.444104 | 0.020761 |
-| RL | q_no_td_modify_g09 | beta | 7 | M_Y_fourSC_ewma | -0.029108 | 0.005125 |
-| RL | q_no_td_modify_g09 | beta | 8 | M_E_pageview_ewma | 0.005089 | 0.000545 |
-| RL | q_no_td_modify_g09 | beta | 9 | M_E_fitbit_wear_ewma | -0.181134 | 0.012212 |
-| RL | q_no_td_modify_g09 | beta | 10 | M_E_survey_complete_ewma | -0.036463 | 0.017980 |
-| RL | q_no_td_modify_g09 | beta | 11 | yesterday_step_count | -0.039104 | 0.005788 |
-| RL | q_no_td_modify_g09 | beta | 12 | prior2hour_step_count | -0.017013 | 0.001699 |
-| RL | q_no_td_modify_g09 | beta | 13 | walk_interaction_7d | -0.112195 | 0.033084 |
-| RL | q_no_td_modify_g09 | beta | 14 | A | 0.016617 | 0.003913 |
-| RL | q_no_td_modify_g09 | beta | 15 | A*E_w | -0.010699 | 0.004850 |
-| RL | q_no_td_modify_g09 | beta | 16 | A*b_hat | 0.016227 | 0.001941 |
+| RL | q_no_td_modify_g09 | beta | 6 | M_Y_anticipated_affect_ewma | 0.439991 | 0.026550 |
+| RL | q_no_td_modify_g09 | beta | 7 | M_Y_fourSC_ewma | -0.029057 | 0.005125 |
+| RL | q_no_td_modify_g09 | beta | 8 | M_E_pageview_ewma | 0.012938 | 0.001716 |
+| RL | q_no_td_modify_g09 | beta | 9 | M_E_fitbit_wear_ewma | -0.189261 | 0.012562 |
+| RL | q_no_td_modify_g09 | beta | 10 | M_E_survey_complete_ewma | -0.039895 | 0.018475 |
+| RL | q_no_td_modify_g09 | beta | 11 | yesterday_step_count | -0.039804 | 0.005858 |
+| RL | q_no_td_modify_g09 | beta | 12 | prior2hour_step_count | -0.017199 | 0.001796 |
+| RL | q_no_td_modify_g09 | beta | 13 | walk_interaction_7d | -0.115849 | 0.031134 |
+| RL | q_no_td_modify_g09 | beta | 14 | A | 0.016776 | 0.004367 |
+| RL | q_no_td_modify_g09 | beta | 15 | A*E_w | -0.010823 | 0.005040 |
+| RL | q_no_td_modify_g09 | beta | 16 | A*b_hat | 0.016060 | 0.001967 |
 | RL | q_no_td_modify_g09 | beta | 17 | A*b_tilde | 0.000000 | 1.000000 |
-| RL | q_no_td_modify_g09 | beta | 18 | A*yesterday_step_count | 0.000647 | 0.003818 |
-| RL | q_no_td_modify_g09 | beta | 19 | A*prior2hour_step_count | 0.005875 | 0.000890 |
-| RL | q_no_td_modify_g09 | beta | 20 | A*walk_interaction_7d | -0.008095 | 0.003131 |
-| RL | q_no_td_modify_g09 | beta | 21 | A*weekday_vs_weekend | 0.012534 | 0.012563 |
-| RL | q_no_td_modify_g09 | beta | 22 | A*slot_pm | 0.002206 | 0.003670 |
-| RL | q_redistribution_v4 | beta | 0 | intercept | 0.407036 | 0.502005 |
-| RL | q_redistribution_v4 | beta | 1 | weekday_vs_weekend | -0.009829 | 0.024180 |
-| RL | q_redistribution_v4 | beta | 2 | slot_pm | 0.002366 | 0.001086 |
-| RL | q_redistribution_v4 | beta | 3 | E_w | -0.506571 | 0.152557 |
-| RL | q_redistribution_v4 | beta | 4 | b_hat | 1.699743 | 0.275001 |
+| RL | q_no_td_modify_g09 | beta | 18 | A*yesterday_step_count | 0.000652 | 0.003855 |
+| RL | q_no_td_modify_g09 | beta | 19 | A*prior2hour_step_count | 0.006081 | 0.000966 |
+| RL | q_no_td_modify_g09 | beta | 20 | A*walk_interaction_7d | -0.006145 | 0.002926 |
+| RL | q_no_td_modify_g09 | beta | 21 | A*weekday_vs_weekend | 0.011895 | 0.012510 |
+| RL | q_no_td_modify_g09 | beta | 22 | A*slot_pm | 0.002092 | 0.003562 |
+| RL | q_redistribution_v4 | beta | 0 | intercept | 0.439137 | 0.369212 |
+| RL | q_redistribution_v4 | beta | 1 | weekday_vs_weekend | -0.035347 | 0.022177 |
+| RL | q_redistribution_v4 | beta | 2 | slot_pm | 0.004664 | 0.000857 |
+| RL | q_redistribution_v4 | beta | 3 | E_w | -0.551972 | 0.161150 |
+| RL | q_redistribution_v4 | beta | 4 | b_hat | 1.737389 | 0.159874 |
 | RL | q_redistribution_v4 | beta | 5 | b_tilde | 0.000000 | 1.000000 |
-| RL | q_redistribution_v4 | beta | 6 | M_Y_anticipated_affect_ewma | 0.205171 | 0.013819 |
-| RL | q_redistribution_v4 | beta | 7 | M_Y_fourSC_ewma | -0.027513 | 0.017559 |
-| RL | q_redistribution_v4 | beta | 8 | M_E_pageview_ewma | -0.004759 | 0.004583 |
-| RL | q_redistribution_v4 | beta | 9 | M_E_fitbit_wear_ewma | -0.070378 | 0.028266 |
-| RL | q_redistribution_v4 | beta | 10 | M_E_survey_complete_ewma | 0.056793 | 0.015779 |
-| RL | q_redistribution_v4 | beta | 11 | yesterday_step_count | -0.034864 | 0.028559 |
-| RL | q_redistribution_v4 | beta | 12 | prior2hour_step_count | -0.021650 | 0.008375 |
-| RL | q_redistribution_v4 | beta | 13 | walk_interaction_7d | -0.128965 | 0.097122 |
-| RL | q_redistribution_v4 | beta | 14 | A | 0.004706 | 0.055221 |
-| RL | q_redistribution_v4 | beta | 15 | A*E_w | 0.001346 | 0.021272 |
-| RL | q_redistribution_v4 | beta | 16 | A*b_hat | -0.006361 | 0.002278 |
+| RL | q_redistribution_v4 | beta | 6 | M_Y_anticipated_affect_ewma | 0.260920 | 0.016828 |
+| RL | q_redistribution_v4 | beta | 7 | M_Y_fourSC_ewma | -0.025548 | 0.017339 |
+| RL | q_redistribution_v4 | beta | 8 | M_E_pageview_ewma | 0.020107 | 0.009507 |
+| RL | q_redistribution_v4 | beta | 9 | M_E_fitbit_wear_ewma | -0.059604 | 0.031808 |
+| RL | q_redistribution_v4 | beta | 10 | M_E_survey_complete_ewma | 0.068910 | 0.027783 |
+| RL | q_redistribution_v4 | beta | 11 | yesterday_step_count | -0.036813 | 0.032775 |
+| RL | q_redistribution_v4 | beta | 12 | prior2hour_step_count | -0.016873 | 0.005679 |
+| RL | q_redistribution_v4 | beta | 13 | walk_interaction_7d | -0.096317 | 0.041126 |
+| RL | q_redistribution_v4 | beta | 14 | A | 0.019979 | 0.008725 |
+| RL | q_redistribution_v4 | beta | 15 | A*E_w | -0.014842 | 0.008004 |
+| RL | q_redistribution_v4 | beta | 16 | A*b_hat | 0.008613 | 0.002930 |
 | RL | q_redistribution_v4 | beta | 17 | A*b_tilde | 0.000000 | 1.000000 |
-| RL | q_redistribution_v4 | beta | 18 | A*yesterday_step_count | -0.000228 | 0.001755 |
-| RL | q_redistribution_v4 | beta | 19 | A*prior2hour_step_count | -9.855514e-05 | 0.002829 |
-| RL | q_redistribution_v4 | beta | 20 | A*walk_interaction_7d | -0.022008 | 0.010600 |
-| RL | q_redistribution_v4 | beta | 21 | A*weekday_vs_weekend | 0.022739 | 0.043951 |
-| RL | q_redistribution_v4 | beta | 22 | A*slot_pm | 0.004990 | 0.004924 |
-| RL | q_redistribution_v4_cae | beta | 0 | intercept | 0.095109 | 0.312648 |
-| RL | q_redistribution_v4_cae | beta | 1 | weekday_vs_weekend | -0.048088 | 0.022292 |
-| RL | q_redistribution_v4_cae | beta | 2 | slot_pm | -0.007584 | 0.001483 |
-| RL | q_redistribution_v4_cae | beta | 3 | E_w | 0.034121 | 0.095078 |
-| RL | q_redistribution_v4_cae | beta | 4 | b_hat | 1.616807 | 0.169017 |
+| RL | q_redistribution_v4 | beta | 18 | A*yesterday_step_count | 0.003134 | 0.002851 |
+| RL | q_redistribution_v4 | beta | 19 | A*prior2hour_step_count | 0.001478 | 0.001500 |
+| RL | q_redistribution_v4 | beta | 20 | A*walk_interaction_7d | 0.007975 | 0.003570 |
+| RL | q_redistribution_v4 | beta | 21 | A*weekday_vs_weekend | 0.018883 | 0.004951 |
+| RL | q_redistribution_v4 | beta | 22 | A*slot_pm | 0.003999 | 0.001693 |
+| RL | q_redistribution_v4_cae | beta | 0 | intercept | 0.119930 | 0.281815 |
+| RL | q_redistribution_v4_cae | beta | 1 | weekday_vs_weekend | -0.064976 | 0.020712 |
+| RL | q_redistribution_v4_cae | beta | 2 | slot_pm | -0.004523 | 0.000614 |
+| RL | q_redistribution_v4_cae | beta | 3 | E_w | 0.021035 | 0.098402 |
+| RL | q_redistribution_v4_cae | beta | 4 | b_hat | 1.631481 | 0.143039 |
 | RL | q_redistribution_v4_cae | beta | 5 | b_tilde | 0.000000 | 1.000000 |
-| RL | q_redistribution_v4_cae | beta | 6 | M_Y_anticipated_affect_ewma | 0.204834 | 0.011379 |
-| RL | q_redistribution_v4_cae | beta | 7 | M_Y_fourSC_ewma | -0.016794 | 0.008319 |
-| RL | q_redistribution_v4_cae | beta | 8 | M_E_pageview_ewma | -0.004495 | 0.003205 |
-| RL | q_redistribution_v4_cae | beta | 9 | M_E_fitbit_wear_ewma | -0.102533 | 0.016523 |
-| RL | q_redistribution_v4_cae | beta | 10 | M_E_survey_complete_ewma | 0.030493 | 0.008066 |
-| RL | q_redistribution_v4_cae | beta | 11 | yesterday_step_count | -0.038337 | 0.013030 |
-| RL | q_redistribution_v4_cae | beta | 12 | prior2hour_step_count | -0.018393 | 0.004200 |
-| RL | q_redistribution_v4_cae | beta | 13 | walk_interaction_7d | -0.163238 | 0.052417 |
-| RL | q_redistribution_v4_cae | beta | 14 | A | 0.004512 | 0.020796 |
-| RL | q_redistribution_v4_cae | beta | 15 | A*E_w | -0.000258 | 0.007054 |
-| RL | q_redistribution_v4_cae | beta | 16 | A*b_hat | 0.001859 | 0.001490 |
+| RL | q_redistribution_v4_cae | beta | 6 | M_Y_anticipated_affect_ewma | 0.233137 | 0.012473 |
+| RL | q_redistribution_v4_cae | beta | 7 | M_Y_fourSC_ewma | -0.021946 | 0.008817 |
+| RL | q_redistribution_v4_cae | beta | 8 | M_E_pageview_ewma | 0.012140 | 0.004425 |
+| RL | q_redistribution_v4_cae | beta | 9 | M_E_fitbit_wear_ewma | -0.099398 | 0.019210 |
+| RL | q_redistribution_v4_cae | beta | 10 | M_E_survey_complete_ewma | 0.039921 | 0.011406 |
+| RL | q_redistribution_v4_cae | beta | 11 | yesterday_step_count | -0.034487 | 0.012555 |
+| RL | q_redistribution_v4_cae | beta | 12 | prior2hour_step_count | -0.013421 | 0.002929 |
+| RL | q_redistribution_v4_cae | beta | 13 | walk_interaction_7d | -0.112644 | 0.037472 |
+| RL | q_redistribution_v4_cae | beta | 14 | A | 0.008439 | 0.004733 |
+| RL | q_redistribution_v4_cae | beta | 15 | A*E_w | -0.006058 | 0.002788 |
+| RL | q_redistribution_v4_cae | beta | 16 | A*b_hat | 0.012533 | 0.001881 |
 | RL | q_redistribution_v4_cae | beta | 17 | A*b_tilde | 0.000000 | 1.000000 |
-| RL | q_redistribution_v4_cae | beta | 18 | A*yesterday_step_count | 0.001708 | 0.002299 |
-| RL | q_redistribution_v4_cae | beta | 19 | A*prior2hour_step_count | 0.001807 | 0.000989 |
-| RL | q_redistribution_v4_cae | beta | 20 | A*walk_interaction_7d | -0.006287 | 0.004338 |
-| RL | q_redistribution_v4_cae | beta | 21 | A*weekday_vs_weekend | 0.019588 | 0.015223 |
-| RL | q_redistribution_v4_cae | beta | 22 | A*slot_pm | 0.003506 | 0.003118 |
-| RL | q_redistribution_v4_cae_g0 | beta | 0 | intercept | 0.076133 | 0.081567 |
-| RL | q_redistribution_v4_cae_g0 | beta | 1 | weekday_vs_weekend | -0.051191 | 0.255303 |
-| RL | q_redistribution_v4_cae_g0 | beta | 2 | slot_pm | -0.010402 | 0.005164 |
-| RL | q_redistribution_v4_cae_g0 | beta | 3 | E_w | 0.016450 | 0.048616 |
-| RL | q_redistribution_v4_cae_g0 | beta | 4 | b_hat | 0.819510 | 0.048979 |
+| RL | q_redistribution_v4_cae | beta | 18 | A*yesterday_step_count | 0.003495 | 0.002482 |
+| RL | q_redistribution_v4_cae | beta | 19 | A*prior2hour_step_count | 0.002018 | 0.000586 |
+| RL | q_redistribution_v4_cae | beta | 20 | A*walk_interaction_7d | 0.008102 | 0.001867 |
+| RL | q_redistribution_v4_cae | beta | 21 | A*weekday_vs_weekend | 0.013382 | 0.003053 |
+| RL | q_redistribution_v4_cae | beta | 22 | A*slot_pm | 0.000111 | 0.001915 |
+| RL | q_redistribution_v4_cae_g0 | beta | 0 | intercept | 0.047711 | 0.067949 |
+| RL | q_redistribution_v4_cae_g0 | beta | 1 | weekday_vs_weekend | -0.055538 | 0.271446 |
+| RL | q_redistribution_v4_cae_g0 | beta | 2 | slot_pm | -0.004522 | 0.005102 |
+| RL | q_redistribution_v4_cae_g0 | beta | 3 | E_w | 0.015878 | 0.038365 |
+| RL | q_redistribution_v4_cae_g0 | beta | 4 | b_hat | 0.843132 | 0.043994 |
 | RL | q_redistribution_v4_cae_g0 | beta | 5 | b_tilde | 0.000000 | 1.000000 |
-| RL | q_redistribution_v4_cae_g0 | beta | 6 | M_Y_anticipated_affect_ewma | -0.108352 | 0.016002 |
-| RL | q_redistribution_v4_cae_g0 | beta | 7 | M_Y_fourSC_ewma | -0.004414 | 0.009612 |
-| RL | q_redistribution_v4_cae_g0 | beta | 8 | M_E_pageview_ewma | -0.007794 | 0.003545 |
-| RL | q_redistribution_v4_cae_g0 | beta | 9 | M_E_fitbit_wear_ewma | 0.021091 | 0.018315 |
-| RL | q_redistribution_v4_cae_g0 | beta | 10 | M_E_survey_complete_ewma | 0.053092 | 0.018078 |
-| RL | q_redistribution_v4_cae_g0 | beta | 11 | yesterday_step_count | -0.020443 | 0.011410 |
-| RL | q_redistribution_v4_cae_g0 | beta | 12 | prior2hour_step_count | -0.009937 | 0.004171 |
-| RL | q_redistribution_v4_cae_g0 | beta | 13 | walk_interaction_7d | -0.083573 | 0.030028 |
-| RL | q_redistribution_v4_cae_g0 | beta | 14 | A | -0.002986 | 0.010191 |
-| RL | q_redistribution_v4_cae_g0 | beta | 15 | A*E_w | 0.005990 | 0.007194 |
-| RL | q_redistribution_v4_cae_g0 | beta | 16 | A*b_hat | -0.009530 | 0.003112 |
+| RL | q_redistribution_v4_cae_g0 | beta | 6 | M_Y_anticipated_affect_ewma | -0.083356 | 0.018881 |
+| RL | q_redistribution_v4_cae_g0 | beta | 7 | M_Y_fourSC_ewma | -0.010644 | 0.009898 |
+| RL | q_redistribution_v4_cae_g0 | beta | 8 | M_E_pageview_ewma | 0.002194 | 0.005614 |
+| RL | q_redistribution_v4_cae_g0 | beta | 9 | M_E_fitbit_wear_ewma | 0.036701 | 0.020077 |
+| RL | q_redistribution_v4_cae_g0 | beta | 10 | M_E_survey_complete_ewma | 0.063152 | 0.026577 |
+| RL | q_redistribution_v4_cae_g0 | beta | 11 | yesterday_step_count | -0.021206 | 0.011935 |
+| RL | q_redistribution_v4_cae_g0 | beta | 12 | prior2hour_step_count | -0.005397 | 0.002894 |
+| RL | q_redistribution_v4_cae_g0 | beta | 13 | walk_interaction_7d | -0.043313 | 0.023958 |
+| RL | q_redistribution_v4_cae_g0 | beta | 14 | A | 0.000216 | 0.003396 |
+| RL | q_redistribution_v4_cae_g0 | beta | 15 | A*E_w | 0.000334 | 0.005485 |
+| RL | q_redistribution_v4_cae_g0 | beta | 16 | A*b_hat | 0.001099 | 0.004460 |
 | RL | q_redistribution_v4_cae_g0 | beta | 17 | A*b_tilde | 0.000000 | 1.000000 |
-| RL | q_redistribution_v4_cae_g0 | beta | 18 | A*yesterday_step_count | 0.001905 | 0.004842 |
-| RL | q_redistribution_v4_cae_g0 | beta | 19 | A*prior2hour_step_count | -0.001464 | 0.001549 |
-| RL | q_redistribution_v4_cae_g0 | beta | 20 | A*walk_interaction_7d | -0.004712 | 0.004708 |
-| RL | q_redistribution_v4_cae_g0 | beta | 21 | A*weekday_vs_weekend | 0.014074 | 0.015472 |
-| RL | q_redistribution_v4_cae_g0 | beta | 22 | A*slot_pm | 0.001303 | 0.005905 |
+| RL | q_redistribution_v4_cae_g0 | beta | 18 | A*yesterday_step_count | 0.003271 | 0.004739 |
+| RL | q_redistribution_v4_cae_g0 | beta | 19 | A*prior2hour_step_count | -0.001419 | 0.001709 |
+| RL | q_redistribution_v4_cae_g0 | beta | 20 | A*walk_interaction_7d | 0.009254 | 0.005451 |
+| RL | q_redistribution_v4_cae_g0 | beta | 21 | A*weekday_vs_weekend | 0.007956 | 0.006740 |
+| RL | q_redistribution_v4_cae_g0 | beta | 22 | A*slot_pm | -0.001881 | 0.005664 |
 
 ## Joint Modified-TD Priors
 
 | prior_family | model | block | index | feature | prior_mean | prior_variance |
 | --- | --- | --- | --- | --- | --- | --- |
-| Joint Modified TD | q_td_modify_joint | eta | 0 | eta_intercept | 0.684247 | 0.152871 |
-| Joint Modified TD | q_td_modify_joint | eta | 1 | eta_E_w | -0.107665 | 0.091063 |
-| Joint Modified TD | q_td_modify_joint | eta | 2 | eta_b_hat | -0.348672 | 0.092023 |
+| Joint Modified TD | q_td_modify_joint | eta | 0 | eta_intercept | 0.674494 | 0.158648 |
+| Joint Modified TD | q_td_modify_joint | eta | 1 | eta_E_w | -0.109163 | 0.090594 |
+| Joint Modified TD | q_td_modify_joint | eta | 2 | eta_b_hat | -0.355550 | 0.096576 |
 | Joint Modified TD | q_td_modify_joint | eta | 3 | eta_b_tilde | 0.000000 | 1.000000 |
-| Joint Modified TD | q_td_modify_joint | beta | 4 | beta_intercept | 0.580179 | 0.149095 |
-| Joint Modified TD | q_td_modify_joint | beta | 5 | beta_weekday_vs_weekend | -0.087699 | 0.168254 |
-| Joint Modified TD | q_td_modify_joint | beta | 6 | beta_slot_pm | 0.108520 | 0.004078 |
-| Joint Modified TD | q_td_modify_joint | beta | 7 | beta_E_w | -0.064680 | 0.064912 |
-| Joint Modified TD | q_td_modify_joint | beta | 8 | beta_b_hat | 0.073963 | 0.076892 |
+| Joint Modified TD | q_td_modify_joint | beta | 4 | beta_intercept | 0.574046 | 0.158448 |
+| Joint Modified TD | q_td_modify_joint | beta | 5 | beta_weekday_vs_weekend | -0.092121 | 0.176855 |
+| Joint Modified TD | q_td_modify_joint | beta | 6 | beta_slot_pm | 0.097715 | 0.004605 |
+| Joint Modified TD | q_td_modify_joint | beta | 7 | beta_E_w | -0.066121 | 0.063407 |
+| Joint Modified TD | q_td_modify_joint | beta | 8 | beta_b_hat | 0.068394 | 0.080765 |
 | Joint Modified TD | q_td_modify_joint | beta | 9 | beta_b_tilde | 0.000000 | 1.000000 |
-| Joint Modified TD | q_td_modify_joint | beta | 10 | beta_M_Y_anticipated_affect_ewma | 0.717354 | 0.019854 |
-| Joint Modified TD | q_td_modify_joint | beta | 11 | beta_M_Y_fourSC_ewma | -0.026302 | 0.004992 |
-| Joint Modified TD | q_td_modify_joint | beta | 12 | beta_M_E_pageview_ewma | 0.009380 | 0.001231 |
-| Joint Modified TD | q_td_modify_joint | beta | 13 | beta_M_E_fitbit_wear_ewma | -0.314441 | 0.009423 |
-| Joint Modified TD | q_td_modify_joint | beta | 14 | beta_M_E_survey_complete_ewma | -0.057534 | 0.014093 |
-| Joint Modified TD | q_td_modify_joint | beta | 15 | beta_yesterday_step_count | -0.005074 | 0.003711 |
-| Joint Modified TD | q_td_modify_joint | beta | 16 | beta_prior2hour_step_count | -0.009851 | 0.001460 |
-| Joint Modified TD | q_td_modify_joint | beta | 17 | beta_walk_interaction_7d | -0.007043 | 0.012896 |
-| Joint Modified TD | q_td_modify_joint | beta | 18 | beta_A | 0.026787 | 0.002588 |
-| Joint Modified TD | q_td_modify_joint | beta | 19 | beta_A*E_w | -0.011506 | 0.003259 |
-| Joint Modified TD | q_td_modify_joint | beta | 20 | beta_A*b_hat | -0.057446 | 0.002047 |
+| Joint Modified TD | q_td_modify_joint | beta | 10 | beta_M_Y_anticipated_affect_ewma | 0.710130 | 0.030515 |
+| Joint Modified TD | q_td_modify_joint | beta | 11 | beta_M_Y_fourSC_ewma | -0.025666 | 0.006040 |
+| Joint Modified TD | q_td_modify_joint | beta | 12 | beta_M_E_pageview_ewma | 0.016181 | 0.002167 |
+| Joint Modified TD | q_td_modify_joint | beta | 13 | beta_M_E_fitbit_wear_ewma | -0.324604 | 0.010355 |
+| Joint Modified TD | q_td_modify_joint | beta | 14 | beta_M_E_survey_complete_ewma | -0.061443 | 0.014664 |
+| Joint Modified TD | q_td_modify_joint | beta | 15 | beta_yesterday_step_count | -0.005066 | 0.004206 |
+| Joint Modified TD | q_td_modify_joint | beta | 16 | beta_prior2hour_step_count | -0.009902 | 0.001551 |
+| Joint Modified TD | q_td_modify_joint | beta | 17 | beta_walk_interaction_7d | -0.007241 | 0.011462 |
+| Joint Modified TD | q_td_modify_joint | beta | 18 | beta_A | 0.025912 | 0.003064 |
+| Joint Modified TD | q_td_modify_joint | beta | 19 | beta_A*E_w | -0.011626 | 0.003323 |
+| Joint Modified TD | q_td_modify_joint | beta | 20 | beta_A*b_hat | -0.057843 | 0.001968 |
 | Joint Modified TD | q_td_modify_joint | beta | 21 | beta_A*b_tilde | 0.000000 | 1.000000 |
-| Joint Modified TD | q_td_modify_joint | beta | 22 | beta_A*yesterday_step_count | 0.000914 | 0.002195 |
-| Joint Modified TD | q_td_modify_joint | beta | 23 | beta_A*prior2hour_step_count | 0.002102 | 0.000982 |
-| Joint Modified TD | q_td_modify_joint | beta | 24 | beta_A*walk_interaction_7d | 0.005617 | 0.002842 |
-| Joint Modified TD | q_td_modify_joint | beta | 25 | beta_A*weekday_vs_weekend | -0.004266 | 0.010551 |
-| Joint Modified TD | q_td_modify_joint | beta | 26 | beta_A*slot_pm | -0.015371 | 0.002699 |
+| Joint Modified TD | q_td_modify_joint | beta | 22 | beta_A*yesterday_step_count | 0.000901 | 0.002260 |
+| Joint Modified TD | q_td_modify_joint | beta | 23 | beta_A*prior2hour_step_count | 0.002237 | 0.000884 |
+| Joint Modified TD | q_td_modify_joint | beta | 24 | beta_A*walk_interaction_7d | 0.008062 | 0.002493 |
+| Joint Modified TD | q_td_modify_joint | beta | 25 | beta_A*weekday_vs_weekend | -0.004488 | 0.010302 |
+| Joint Modified TD | q_td_modify_joint | beta | 26 | beta_A*slot_pm | -0.014411 | 0.002766 |
 
 ## Pooled PF Regression Coefficients
 
@@ -400,26 +401,26 @@ Gaussian GEE on the final fitted-Q regression from pooled FQI (``phi_obs`` vs bo
 
 | coefficient | robust_se | z_stat | p_value | significant_0.05 | significant_0.01 | model | outcome | index | feature | identified | feature_std | n_obs | n_clusters | n_features | working_correlation | fqi_iters | ridge_alpha | residual_sigma2 | block |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| 0.099687 |  |  |  | False | False | q_no_td_modify | fqi_target | 0 | intercept | False | 0.000000 | 4896 | 42 | 23 | exchangeable | 25 | 1.000000 | 0.029014 | beta |
-| -0.048347 | 0.027410 | -1.763860 | 0.077756 | False | False | q_no_td_modify | fqi_target | 1 | weekday_vs_weekend | True | 0.372678 | 4896 | 42 | 23 | exchangeable | 25 | 1.000000 | 0.029014 | beta |
-| -0.002271 | 0.010640 | -0.213416 | 0.831003 | False | False | q_no_td_modify | fqi_target | 2 | slot_pm | True | 0.500000 | 4896 | 42 | 23 | exchangeable | 25 | 1.000000 | 0.029014 | beta |
-| 0.009149 | 0.004121 | 2.219942 | 0.026423 | True | False | q_no_td_modify | fqi_target | 3 | E_w | True | 0.601122 | 4896 | 42 | 23 | exchangeable | 25 | 1.000000 | 0.029014 | beta |
-| 1.168390 | 0.004260 | 274.298736 | 0.000000 | True | True | q_no_td_modify | fqi_target | 4 | b_hat | True | 0.927266 | 4896 | 42 | 23 | exchangeable | 25 | 1.000000 | 0.029014 | beta |
-| -1.159653e-16 |  |  |  | False | False | q_no_td_modify | fqi_target | 5 | b_tilde | False | 0.000000 | 4896 | 42 | 23 | exchangeable | 25 | 1.000000 | 0.029014 | beta |
-| 0.258898 | 0.010016 | 25.848149 | 2.552541e-147 | True | True | q_no_td_modify | fqi_target | 6 | M_Y_anticipated_affect_ewma | True | 0.357107 | 4896 | 42 | 23 | exchangeable | 25 | 1.000000 | 0.029014 | beta |
-| -0.024469 | 0.003371 | -7.258488 | 3.914418e-13 | True | True | q_no_td_modify | fqi_target | 7 | M_Y_fourSC_ewma | True | 0.937721 | 4896 | 42 | 23 | exchangeable | 25 | 1.000000 | 0.029014 | beta |
-| 0.002341 | 0.001583 | 1.479217 | 0.139082 | False | False | q_no_td_modify | fqi_target | 8 | M_E_pageview_ewma | True | 1.070627 | 4896 | 42 | 23 | exchangeable | 25 | 1.000000 | 0.029014 | beta |
-| -0.106286 | 0.006053 | -17.558836 | 5.090862e-69 | True | True | q_no_td_modify | fqi_target | 9 | M_E_fitbit_wear_ewma | True | 0.444043 | 4896 | 42 | 23 | exchangeable | 25 | 1.000000 | 0.029014 | beta |
-| -0.025566 | 0.004949 | -5.165913 | 2.392681e-07 | True | True | q_no_td_modify | fqi_target | 10 | M_E_survey_complete_ewma | True | 0.403344 | 4896 | 42 | 23 | exchangeable | 25 | 1.000000 | 0.029014 | beta |
-| -0.029556 | 0.001807 | -16.359123 | 3.744799e-60 | True | True | q_no_td_modify | fqi_target | 11 | yesterday_step_count | True | 1.067725 | 4896 | 42 | 23 | exchangeable | 25 | 1.000000 | 0.029014 | beta |
-| -0.015915 | 0.005242 | -3.036133 | 0.002396 | True | True | q_no_td_modify | fqi_target | 12 | prior2hour_step_count | True | 0.911471 | 4896 | 42 | 23 | exchangeable | 25 | 1.000000 | 0.029014 | beta |
-| -0.087175 | 0.008361 | -10.426217 | 1.882337e-25 | True | True | q_no_td_modify | fqi_target | 13 | walk_interaction_7d | True | 0.341588 | 4896 | 42 | 23 | exchangeable | 25 | 1.000000 | 0.029014 | beta |
-| 0.011506 | 0.016087 | 0.715209 | 0.474480 | False | False | q_no_td_modify | fqi_target | 14 | A | True | 0.499919 | 4896 | 42 | 23 | exchangeable | 25 | 1.000000 | 0.029014 | beta |
-| -0.006490 | 0.008376 | -0.774791 | 0.438463 | False | False | q_no_td_modify | fqi_target | 15 | A*E_w | True | 0.755734 | 4896 | 42 | 23 | exchangeable | 25 | 1.000000 | 0.029014 | beta |
-| 0.008896 | 0.007264 | 1.224671 | 0.220699 | False | False | q_no_td_modify | fqi_target | 16 | A*b_hat | True | 0.648567 | 4896 | 42 | 23 | exchangeable | 25 | 1.000000 | 0.029014 | beta |
-| -2.640832e-17 |  |  |  | False | False | q_no_td_modify | fqi_target | 17 | A*b_tilde | False | 0.000000 | 4896 | 42 | 23 | exchangeable | 25 | 1.000000 | 0.029014 | beta |
-| 0.001788 | 0.002267 | 0.788868 | 0.430189 | False | False | q_no_td_modify | fqi_target | 18 | A*yesterday_step_count | True | 0.783006 | 4896 | 42 | 23 | exchangeable | 25 | 1.000000 | 0.029014 | beta |
-| 0.003805 | 0.003802 | 1.000774 | 0.316936 | False | False | q_no_td_modify | fqi_target | 19 | A*prior2hour_step_count | True | 0.646943 | 4896 | 42 | 23 | exchangeable | 25 | 1.000000 | 0.029014 | beta |
-| -0.005463 | 0.015468 | -0.353192 | 0.723944 | False | False | q_no_td_modify | fqi_target | 20 | A*walk_interaction_7d | True | 0.319545 | 4896 | 42 | 23 | exchangeable | 25 | 1.000000 | 0.029014 | beta |
-| 0.010192 | 0.027915 | 0.365120 | 0.715022 | False | False | q_no_td_modify | fqi_target | 21 | A*weekday_vs_weekend | True | 0.281550 | 4896 | 42 | 23 | exchangeable | 25 | 1.000000 | 0.029014 | beta |
-| -0.001494 | 0.010170 | -0.146883 | 0.883224 | False | False | q_no_td_modify | fqi_target | 22 | A*slot_pm | True | 0.428683 | 4896 | 42 | 23 | exchangeable | 25 | 1.000000 | 0.029014 | beta |
+| 0.103455 |  |  |  | False | False | q_no_td_modify | fqi_target | 0 | intercept | False | 0.000000 | 4896 | 42 | 23 | exchangeable | 25 | 1.000000 | 0.029038 | beta |
+| -0.049396 | 0.027307 | -1.808897 | 0.070467 | False | False | q_no_td_modify | fqi_target | 1 | weekday_vs_weekend | True | 0.372678 | 4896 | 42 | 23 | exchangeable | 25 | 1.000000 | 0.029038 | beta |
+| -0.003354 | 0.010477 | -0.320165 | 0.748843 | False | False | q_no_td_modify | fqi_target | 2 | slot_pm | True | 0.500000 | 4896 | 42 | 23 | exchangeable | 25 | 1.000000 | 0.029038 | beta |
+| 0.007249 | 0.004154 | 1.745059 | 0.080975 | False | False | q_no_td_modify | fqi_target | 3 | E_w | True | 0.601122 | 4896 | 42 | 23 | exchangeable | 25 | 1.000000 | 0.029038 | beta |
+| 1.171804 | 0.004306 | 272.152369 | 0.000000 | True | True | q_no_td_modify | fqi_target | 4 | b_hat | True | 0.927266 | 4896 | 42 | 23 | exchangeable | 25 | 1.000000 | 0.029038 | beta |
+| 2.334239e-16 |  |  |  | False | False | q_no_td_modify | fqi_target | 5 | b_tilde | False | 0.000000 | 4896 | 42 | 23 | exchangeable | 25 | 1.000000 | 0.029038 | beta |
+| 0.256603 | 0.010120 | 25.354940 | 7.926955e-142 | True | True | q_no_td_modify | fqi_target | 6 | M_Y_anticipated_affect_ewma | True | 0.357107 | 4896 | 42 | 23 | exchangeable | 25 | 1.000000 | 0.029038 | beta |
+| -0.024334 | 0.003433 | -7.088963 | 1.351206e-12 | True | True | q_no_td_modify | fqi_target | 7 | M_Y_fourSC_ewma | True | 0.937721 | 4896 | 42 | 23 | exchangeable | 25 | 1.000000 | 0.029038 | beta |
+| 0.006329 | 0.002120 | 2.985099 | 0.002835 | True | True | q_no_td_modify | fqi_target | 8 | M_E_pageview_ewma | True | 0.661644 | 4896 | 42 | 23 | exchangeable | 25 | 1.000000 | 0.029038 | beta |
+| -0.110522 | 0.005952 | -18.567918 | 5.842539e-77 | True | True | q_no_td_modify | fqi_target | 9 | M_E_fitbit_wear_ewma | True | 0.444043 | 4896 | 42 | 23 | exchangeable | 25 | 1.000000 | 0.029038 | beta |
+| -0.027347 | 0.005038 | -5.428634 | 5.678703e-08 | True | True | q_no_td_modify | fqi_target | 10 | M_E_survey_complete_ewma | True | 0.403344 | 4896 | 42 | 23 | exchangeable | 25 | 1.000000 | 0.029038 | beta |
+| -0.029981 | 0.001801 | -16.646648 | 3.200350e-62 | True | True | q_no_td_modify | fqi_target | 11 | yesterday_step_count | True | 1.067725 | 4896 | 42 | 23 | exchangeable | 25 | 1.000000 | 0.029038 | beta |
+| -0.015950 | 0.005228 | -3.050928 | 0.002281 | True | True | q_no_td_modify | fqi_target | 12 | prior2hour_step_count | True | 0.911471 | 4896 | 42 | 23 | exchangeable | 25 | 1.000000 | 0.029038 | beta |
+| -0.087982 | 0.008224 | -10.698791 | 1.031152e-26 | True | True | q_no_td_modify | fqi_target | 13 | walk_interaction_7d | True | 0.341588 | 4896 | 42 | 23 | exchangeable | 25 | 1.000000 | 0.029038 | beta |
+| 0.011521 | 0.016071 | 0.716881 | 0.473448 | False | False | q_no_td_modify | fqi_target | 14 | A | True | 0.499919 | 4896 | 42 | 23 | exchangeable | 25 | 1.000000 | 0.029038 | beta |
+| -0.006538 | 0.008385 | -0.779678 | 0.435580 | False | False | q_no_td_modify | fqi_target | 15 | A*E_w | True | 0.755734 | 4896 | 42 | 23 | exchangeable | 25 | 1.000000 | 0.029038 | beta |
+| 0.008791 | 0.007248 | 1.212881 | 0.225175 | False | False | q_no_td_modify | fqi_target | 16 | A*b_hat | True | 0.648567 | 4896 | 42 | 23 | exchangeable | 25 | 1.000000 | 0.029038 | beta |
+| -3.655110e-17 |  |  |  | False | False | q_no_td_modify | fqi_target | 17 | A*b_tilde | False | 0.000000 | 4896 | 42 | 23 | exchangeable | 25 | 1.000000 | 0.029038 | beta |
+| 0.001788 | 0.002264 | 0.789879 | 0.429598 | False | False | q_no_td_modify | fqi_target | 18 | A*yesterday_step_count | True | 0.783006 | 4896 | 42 | 23 | exchangeable | 25 | 1.000000 | 0.029038 | beta |
+| 0.003901 | 0.003802 | 1.026045 | 0.304871 | False | False | q_no_td_modify | fqi_target | 19 | A*prior2hour_step_count | True | 0.646943 | 4896 | 42 | 23 | exchangeable | 25 | 1.000000 | 0.029038 | beta |
+| -0.004449 | 0.015386 | -0.289135 | 0.772478 | False | False | q_no_td_modify | fqi_target | 20 | A*walk_interaction_7d | True | 0.319545 | 4896 | 42 | 23 | exchangeable | 25 | 1.000000 | 0.029038 | beta |
+| 0.009893 | 0.027902 | 0.354570 | 0.722912 | False | False | q_no_td_modify | fqi_target | 21 | A*weekday_vs_weekend | True | 0.281550 | 4896 | 42 | 23 | exchangeable | 25 | 1.000000 | 0.029038 | beta |
+| -0.001481 | 0.010159 | -0.145800 | 0.884079 | False | False | q_no_td_modify | fqi_target | 22 | A*slot_pm | True | 0.428683 | 4896 | 42 | 23 | exchangeable | 25 | 1.000000 | 0.029038 | beta |

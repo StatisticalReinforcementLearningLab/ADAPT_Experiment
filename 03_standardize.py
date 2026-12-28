@@ -282,6 +282,12 @@ for src, norm, shift_key, scale_key, limit_key in ZSCORE_SPECS:
         std_params[scale_key] = scale
         std_params[limit_key] = limit
         std_params["HourlyPageviewCount_transform"] = "log1p"
+        # Algorithm-side page views (RL state, perceived-utility map, priors):
+        # log(1+x) standardized over all counts, zeros included. The testbed
+        # keeps the positive-count constants above.
+        fin = log_axis[np.isfinite(log_axis)]
+        std_params["HourlyPageviewCount_all_shift"] = float(np.round(np.mean(fin), DIGITS))
+        std_params["HourlyPageviewCount_all_scale"] = float(np.round(np.std(fin, ddof=0), DIGITS))
         continue
     df_fit[norm], shift, scale, limit = _zscore(df_fit[src])
     std_params[shift_key] = shift

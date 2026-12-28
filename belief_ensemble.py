@@ -41,9 +41,9 @@ Notation follows ``docs/adapt_doc_edits_20261224/adapt_doc_edits.tex``
 from __future__ import annotations
 
 import numpy as np
-from scipy.special import ndtr, ndtri
+from scipy.special import log_ndtr, ndtr, ndtri
 
-from scipy.optimize import minimize_scalar
+from scipy.optimize import minimize_scalar, nnls
 
 from algorithm_helpers import (
     EB_SIGMA2_MIN,
@@ -58,8 +58,10 @@ from algorithm_helpers import (
 BELIEF_METHODS = ("em", "sampling")
 G_BAR = 0.95                 # bound of the stable region
 _PRIOR_REJECTION_TRIES = 400
-_REJECTION_ROUNDS = 30       # exact truncated draws by rejection, then Gibbs
+_REJECTION_ROUNDS = 30       # exact truncated draws by rejection, then the grid draw
 _GIBBS_SWEEPS = 50
+_GRID_POINTS = 120           # grid cells per axis for the exact truncated draw
+FALLBACK_COUNT = [0]         # diagnostic: draws that needed the fallback
 # Noise variances: the initial value counts as this many observed responses.
 # Without it the estimate is degenerate while a model has few responses.
 EB_PRIOR_WEIGHT = 1.0
@@ -80,14 +82,16 @@ _Y_AA = 3
 # ---------------------------------------------------------------------------
 # Noise variance
 # ---------------------------------------------------------------------------
-def noise_variance(X, y, mu_0, Sigma_0, s2_init, weight=EB_PRIOR_WEIGHT):
+def noise_variance(X, y, mu_0, Sigma_0, s2_init, weight=EB_PRIOR_WEIGHT, fallback=None):
     """Noise variance of ``y = X theta + eps``, ``theta ~ N(mu_0, Sigma_0)``.
 
     Maximizes the marginal likelihood of Algorithm 5 (``theta`` integrated
     out) times the likelihood of ``weight`` pseudo-responses with residual
     variance ``s2_init``. With no response the result is ``s2_init``; with
-    many responses it is the empirical-Bayes estimate.
+    many responses it is the empirical-Bayes estimate. If the search fails,
+    ``fallback`` (the previous estimate) is returned, or ``s2_init`` if none.
     """
+    fb = float(s2_init if fallback is None else fallback)
     X = np.asarray(X, dtype=float)
     y = np.asarray(y, dtype=float).ravel()
     n = y.size
@@ -104,7 +108,7 @@ def noise_variance(X, y, mu_0, Sigma_0, s2_init, weight=EB_PRIOR_WEIGHT):
     hi = np.log(max(s2_init, yty / n, EB_SIGMA2_MIN)) + 5.0
     res = minimize_scalar(objective, bounds=(np.log(EB_SIGMA2_MIN), hi), method="bounded")
     s2 = float(np.exp(res.x))
-    return s2 if (np.isfinite(res.fun) and np.isfinite(s2) and s2 > 0) else float(s2_init)
+    return s2 if (np.isfinite(res.fun) and np.isfinite(s2) and s2 > 0) else fb
 
 
 # ---------------------------------------------------------------------------
@@ -219,46 +223,40 @@ def _unique_rows(L, decimals=12):
 def _constrain_linear(theta_u, A, A_inv, L, g_bar, tol=1e-9, max_iter=200):
     """Minimizer of ``(theta - theta_u)^T A (theta - theta_u)`` s.t. ``|L theta| <= g``.
 
-    Primal active-set method for a strictly convex QP, started at the feasible
-    point ``theta = 0`` (every bound is symmetric around 0). ``A_inv`` is not
-    used (kept for the call signature). Returns ``(theta, constrained)``.
+    Exact solution by least-distance programming (Lawson and Hanson, 1974,
+    Ch. 23). With ``A = C C^T`` and ``z = C^T (theta - theta_u)`` the problem
+    is ``min ||z||`` s.t. ``G' z >= h'``, which is solved by one non-negative
+    least-squares problem. Unlike an active-set method, this is not affected
+    by degenerate (linearly dependent) active constraints, which are common
+    here because the vertex rows lie in a 3-dimensional affine subspace.
+    The problem is always feasible (``theta = 0`` satisfies every bound).
+    ``A_inv``, ``max_iter`` are not used (kept for the call signature).
+    Returns ``(theta, constrained)``.
     """
     if np.all(np.abs(L @ theta_u) <= g_bar + tol):
         return theta_u, False
     L = _unique_rows(L)
     Gm = np.vstack([L, -L])                       # one-sided: Gm theta <= g_bar
     h = np.full(Gm.shape[0], g_bar)
-    p = theta_u.size
-    x = np.zeros(p)
-    work = []
-    for _ in range(max_iter):
-        grad = A @ (x - theta_u)
-        if work:
-            Gw = Gm[work]
-            KKT = np.block([[A, Gw.T], [Gw, np.zeros((len(work), len(work)))]])
-            rhs = np.concatenate([-grad, np.zeros(len(work))])
-            sol = np.linalg.lstsq(KKT, rhs, rcond=None)[0]
-            step, lam = sol[:p], sol[p:]
-        else:
-            step, lam = np.linalg.solve(A, -grad), np.zeros(0)
-        if np.linalg.norm(step) <= 1e-12 * (1.0 + np.linalg.norm(x)):
-            if lam.size == 0 or lam.min() >= -1e-10:
-                return x, True
-            work.pop(int(np.argmin(lam)))
-            continue
-        alpha, block = 1.0, None
-        for i in range(Gm.shape[0]):
-            if i in work:
-                continue
-            gp = Gm[i] @ step
-            if gp > 1e-14:
-                a_i = (h[i] - Gm[i] @ x) / gp
-                if a_i < alpha:
-                    alpha, block = max(a_i, 0.0), i
-        x = x + alpha * step
-        if block is not None:
-            work.append(block)
-    return x, True
+    C = np.linalg.cholesky(A)
+    W = np.linalg.solve(C, Gm.T).T                # Gm C^{-T}
+    Gp = -W                                       # G' z >= h'
+    hp = Gm @ theta_u - h
+    scale = max(1.0, float(np.max(np.abs(hp))))   # conditioning of the NNLS
+    E = np.vstack([Gp.T, hp[None, :] / scale])
+    f = np.zeros(E.shape[0])
+    f[-1] = 1.0
+    u, _ = nnls(E, f, maxiter=50 * E.shape[1])
+    r = E @ u - f
+    if abs(r[-1]) < 1e-14:                        # numerically infeasible: keep 0
+        return np.zeros_like(theta_u), True
+    z = -scale * r[:-1] / r[-1]                   # undo the scaling of h'
+    theta = theta_u + np.linalg.solve(C.T, z)
+    # Remove round-off violations by a short shrink toward the feasible 0.
+    viol = np.max(np.abs(L @ theta))
+    if viol > g_bar:
+        theta = theta * (g_bar / viol)
+    return theta, True
 
 
 def _truncated_std_normal(rng, lo, hi):
@@ -293,14 +291,118 @@ def _draw_coordinate_truncated(rng, mean, cov, j, g_bar):
     return theta0 + cov[:, :, j] * ((r - theta0[:, j]) / cov[:, j, j])[:, None]
 
 
+def _log_normal_mass(a, b):
+    """``log(Phi(b) - Phi(a))`` for ``a <= b`` elementwise, stable in both tails."""
+    a, b = np.asarray(a, dtype=float), np.asarray(b, dtype=float)
+    flip = a > 0                                   # use the lower tail
+    lo = np.where(flip, -b, a)
+    hi = np.where(flip, -a, b)
+    lhi, llo = log_ndtr(hi), log_ndtr(lo)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        out = lhi + np.log1p(-np.exp(np.minimum(llo - lhi, 0.0)))
+    return np.where(b > a, out, -np.inf)
+
+
+def _u3_interval(L, u1, u2, g_bar):
+    """Interval of ``u3`` allowed by ``|L theta| <= g`` given ``(u1, u2)`` (broadcast)."""
+    a, b, c = L[:, 1], L[:, 2], L[:, 3]
+    rest = u1[..., None] * a + u2[..., None] * b           # (..., R)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        lo_r = np.where(c > 0, (-g_bar - rest) / c, (g_bar - rest) / c)
+        hi_r = np.where(c > 0, (g_bar - rest) / c, (-g_bar - rest) / c)
+    flat = np.abs(c) < 1e-12
+    ok_flat = np.abs(rest) <= g_bar
+    lo_r = np.where(flat, np.where(ok_flat, -np.inf, np.inf), lo_r)
+    hi_r = np.where(flat, np.where(ok_flat, np.inf, -np.inf), hi_r)
+    return lo_r.max(axis=-1), hi_r.min(axis=-1)
+
+
+def _draw_grid_truncated(rng, mean, cov, L, g_bar, n_grid=_GRID_POINTS):
+    """One draw from N(mean, cov) restricted to ``|L theta| <= g`` (``theta^Y``).
+
+    The constraints involve ``u = theta[1:4]`` only (``L[:, 0] = 0``). Given
+    ``(u1, u2)``, every constraint is linear in ``u3``, so the allowed values of
+    ``u3`` form an interval ``[l, r]``. (1) ``(u1, u2)`` is drawn from its
+    restricted marginal -- the Gaussian density of ``(u1, u2)`` times
+    ``P(l <= u3 <= r | u1, u2)`` -- on a grid of ``n_grid x n_grid`` cells
+    centred at the restricted mode, spanning six marginal standard deviations
+    each way, with a uniform position within the chosen cell; (2) ``u3`` is
+    drawn from its Gaussian conditional truncated to ``[l, r]``; (3) the
+    intercept is drawn from its Gaussian conditional given ``u``. Exact up to
+    the grid.
+    """
+    m, V = mean[1:4], cov[1:4, 1:4]
+    sd = np.sqrt(np.diag(V))
+    mode, _ = _constrain_linear(mean, np.linalg.inv(cov), cov, L, g_bar)
+    half = 6.0 * sd[:2]
+    lo1, hi1 = mode[1] - half[0], mode[1] + half[0]
+    lo1, hi1 = max(lo1, -g_bar), min(hi1, g_bar)            # |u1| <= g (row l_*)
+    lo2, hi2 = mode[2] - half[1], mode[2] + half[1]
+    e1 = np.linspace(lo1, hi1, n_grid + 1)
+    e2 = np.linspace(lo2, hi2, n_grid + 1)
+    c1, c2 = 0.5 * (e1[1:] + e1[:-1]), 0.5 * (e2[1:] + e2[:-1])
+    U1, U2 = np.meshgrid(c1, c2, indexing="ij")
+    V12 = V[:2, :2]
+    V12i = np.linalg.inv(V12)
+    reg = V[2, :2] @ V12i                                     # u3 | u1, u2
+    tau = np.sqrt(max(V[2, 2] - reg @ V[:2, 2], 1e-300))
+    d = np.stack([U1 - m[0], U2 - m[1]], axis=-1)
+    log_dens = -0.5 * np.einsum("...i,ij,...j->...", d, V12i, d)
+    cond = m[2] + d @ reg
+    l3, r3 = _u3_interval(L, U1, U2, g_bar)
+    logw = log_dens + _log_normal_mass((l3 - cond) / tau, (r3 - cond) / tau)
+    if not np.isfinite(logw).any():                          # numerically empty grid
+        return mode
+    w = np.exp(logw - logw[np.isfinite(logw)].max())
+    w = np.where(np.isfinite(w), w, 0.0).ravel()
+    cell = rng.choice(w.size, p=w / w.sum())
+    i, j = divmod(cell, n_grid)
+    u1 = rng.uniform(e1[i], e1[i + 1])
+    u2 = rng.uniform(e2[j], e2[j + 1])
+    l, r = _u3_interval(L, np.array(u1), np.array(u2), g_bar)
+    if not l <= r:                                           # jitter left the region
+        u1, u2 = c1[i], c2[j]
+        l, r = _u3_interval(L, np.array(u1), np.array(u2), g_bar)
+    cm = m[2] + reg @ np.array([u1 - m[0], u2 - m[1]])
+    u3 = cm + tau * float(_truncated_std_normal(rng, np.array((l - cm) / tau), np.array((r - cm) / tau)))
+    u = np.array([u1, u2, u3])
+    # intercept | u
+    Vi = np.linalg.inv(V)
+    k0 = cov[0, 1:4] @ Vi
+    mu0 = mean[0] + k0 @ (u - m)
+    var0 = max(cov[0, 0] - k0 @ cov[1:4, 0], 0.0)
+    return np.array([mu0 + np.sqrt(var0) * rng.standard_normal(), *u])
+
+
+def _draw_gibbs_truncated(rng, mean, cov, L, g_bar, sweeps=_GIBBS_SWEEPS):
+    """Gibbs fallback for a general restricted Gaussian (one member)."""
+    C = np.linalg.cholesky(cov)
+    M, c = L @ C, L @ mean
+    th0, _ = _constrain_linear(mean, np.linalg.inv(cov), cov, L, g_bar)
+    z = np.linalg.solve(C, mean + (th0 - mean) * (1.0 - 1e-9) - mean)
+    for _ in range(sweeps):
+        for i in range(z.size):
+            rest = c + M @ z - M[:, i] * z[i]
+            Mi = M[:, i]
+            free = np.abs(Mi) < 1e-12
+            Ms = np.where(free, 1.0, Mi)
+            b1, b2 = (-g_bar - rest) / Ms, (g_bar - rest) / Ms
+            lo = np.where(free, -np.inf, np.minimum(b1, b2)).max()
+            hi = np.where(free, np.inf, np.maximum(b1, b2)).min()
+            if lo <= hi:
+                z[i] = float(_truncated_std_normal(rng, np.array(lo), np.array(hi)))
+    return mean + C @ z
+
+
 def _draw_linear_truncated(rng, mean, cov, L, g_bar, start=None):
     """Draws from N(mean_k, cov_k) restricted to ``|L_k theta| <= g``.
 
     ``mean`` (K, p), ``cov`` (K, p, p), ``L`` (K, r, p). Exact draws by
     rejection; a member still without an accepted draw after
-    ``_REJECTION_ROUNDS`` rounds is drawn by a Gibbs sampler on the
-    standardized coordinates, started at ``start`` (a point in the region;
-    default: the point of the region closest to the mean).
+    ``_REJECTION_ROUNDS`` rounds is drawn by ``_draw_grid_truncated`` (exact
+    up to a grid) when the constraints involve coordinates 1--3 only, as for
+    ``theta^Y``, and otherwise by a Gibbs sampler. ``start`` is ignored (kept
+    for the call signature).
     """
     mean, cov, L = np.atleast_2d(mean), np.asarray(cov, dtype=float), np.asarray(L, dtype=float)
     if cov.ndim == 2:
@@ -318,32 +420,12 @@ def _draw_linear_truncated(rng, mean, cov, L, g_bar, start=None):
         ok = np.all(np.abs(np.einsum("krj,kj->kr", L[todo], theta)) <= g_bar, axis=1)
         out[todo[ok]] = theta[ok]
         todo = todo[~ok]
-    if todo.size == 0:
-        return out
-    # Gibbs on z, theta = mean + C z: the bounds are  -g - c <= M z <= g - c.
-    M = np.einsum("krj,kji->kri", L[todo], C[todo])
-    c = np.einsum("krj,kj->kr", L[todo], mean[todo])
-    z = np.empty((todo.size, p))
-    for n, k in enumerate(todo):
-        if start is not None:
-            th0 = start[k]
+    FALLBACK_COUNT[0] += int(todo.size)
+    for k in todo:
+        if p == 4 and np.allclose(L[k][:, 0], 0.0):
+            out[k] = _draw_grid_truncated(rng, mean[k], cov[k], L[k], g_bar)
         else:
-            A = np.linalg.inv(cov[k])
-            th0, _ = _constrain_linear(mean[k], A, cov[k], L[k], g_bar)
-        th0 = mean[k] + (th0 - mean[k]) * (1.0 - 1e-9)
-        z[n] = np.linalg.solve(C[k], th0 - mean[k])
-    for _ in range(_GIBBS_SWEEPS):
-        for i in range(p):
-            rest = c + np.einsum("kri,ki->kr", M, z) - M[:, :, i] * z[:, [i]]
-            Mi = M[:, :, i]
-            free = np.abs(Mi) < 1e-12
-            Ms = np.where(free, 1.0, Mi)
-            b1, b2 = (-g_bar - rest) / Ms, (g_bar - rest) / Ms
-            lo = np.where(free, -np.inf, np.minimum(b1, b2)).max(axis=1)
-            hi = np.where(free, np.inf, np.maximum(b1, b2)).min(axis=1)
-            new = _truncated_std_normal(rng, np.minimum(lo, hi), np.maximum(lo, hi))
-            z[:, i] = np.where(lo <= hi, new, z[:, i])
-    out[todo] = mean[todo] + np.einsum("kij,kj->ki", C[todo], z)
+            out[k] = _draw_gibbs_truncated(rng, mean[k], cov[k], L[k], g_bar)
     return out
 
 
@@ -606,7 +688,8 @@ class EnsembleBeliefRuntime:
             if X[m]:
                 self.s2[m] = noise_variance(
                     np.vstack(X[m]), np.concatenate(y[m]),
-                    self.nu0[m], self.Gamma0[m], self.s2_init[m])
+                    self.nu0[m], self.Gamma0[m], self.s2_init[m],
+                    fallback=self.s2[m])
         # Keep the agent's copies in step (read by reward-design code).
         self.agent.sigma2_MY = np.array([self.s2["SC"], self.s2["AA"]])
         self.agent.sigma2_Y = self.s2["Y"]

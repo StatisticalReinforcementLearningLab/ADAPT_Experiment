@@ -37,7 +37,7 @@ import pandas as pd
 from scipy.optimize import lsq_linear
 from sklearn.linear_model import LinearRegression, Ridge
 
-from algorithm_helpers import apply_pooled_coefs, survey_utility_term
+from algorithm_helpers import apply_pooled_coefs, pv_algorithm_from_counts, survey_utility_term
 from vani_env import resolve_params_dir
 
 WORK_DIR = resolve_params_dir()
@@ -140,11 +140,11 @@ def weekly_predictor_table(
     u1_mean = float(response_imputation_means["U1"])
     u2_mean = float(response_imputation_means["U2"])
 
-    # Standardized zero-count page-view value: a missing or absent slot is a
-    # zero count, imputed on the raw scale before standardization.
-    _zero = pd.to_numeric(df["HourlyPageviewCount"], errors="coerce") == 0
-    _z0 = pd.to_numeric(df.loc[_zero, "HourlyPageviewCount_norm"], errors="coerce").dropna()
-    pv_z0 = float(_z0.iloc[0]) if len(_z0) else 0.0
+    # Page views on the algorithm scale (all-count standardization, as in the
+    # trial). A missing or absent slot is a zero count.
+    with open(WORK_DIR / "std_params.json", encoding="utf-8") as f:
+        _std = json.load(f)
+    pv_z0 = float(pv_algorithm_from_counts([0.0], _std)[0])
 
     # Monday--Saturday only (the trial's decision days; dow: Monday = 1).
     n_days, n_slots = 6, 12
@@ -161,8 +161,8 @@ def weekly_predictor_table(
         # A missing utility item is missing (same rule as in the trial); the
         # pooled means are still reported but no longer used.
         half_j_close = survey_utility_term(j_w, u1, u2)
-        pv_arr = g["HourlyPageviewCount_norm"].to_numpy(dtype=float)
-        pv_arr = np.where(np.isfinite(pv_arr), pv_arr, pv_z0)
+        pv_arr = pv_algorithm_from_counts(
+            pd.to_numeric(g["HourlyPageviewCount"], errors="coerce").to_numpy(dtype=float), _std)
         pv_sum = float((np.sum(pv_arr) + max(n_slots - pv_arr.size, 0) * pv_z0) / n_slots)
 
         fw_daily, pj_daily = [], []
