@@ -15,6 +15,7 @@ venv/
 # Experiment outputs (see RESULTS_ROOT in experiment.py / aggregate.py)
 results/
 results_*/
+comparisons/
 
 # SLURM / job logs
 logs/
