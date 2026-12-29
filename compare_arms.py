@@ -29,8 +29,9 @@ Usage (repository root)::
     python compare_arms.py --layer 1 --n-seeds 1000
 
 Output: ``comparisons/<name>_<timestamp>/`` with ``summary.md`` (one table
-per testbed plus a cross-testbed table of differences from random) and
-``results_long.csv``.
+per testbed with a diagnostic of the RL randomization probabilities, plus a
+cross-testbed table of differences from random in STE units),
+``results_long.csv``, ``policy_by_week.csv`` and ``policy_spread.csv``.
 """
 
 from __future__ import annotations
@@ -159,6 +160,58 @@ def _mean_se(x):
     return float(np.mean(x)), se
 
 
+DAYS_PER_WEEK = 7          # calendar days per week in the simulator (incl. Sunday)
+CLIP = 0.1                 # clipping level of the RL randomization probability
+DIAG_WEEKS = (2, 4, 8, 12, 18, 24, 30, 36)
+RL_ARMS = [a for a in ORDER if a not in BENCHMARKS]
+
+
+def pre_dropout_mask(pi_shape, dropout_day):
+    """True at decision times before permanent dropout.
+
+    ``dropout_day`` is the 1-based calendar day on which dropout starts
+    (``<= 0``: never), so decision ``(k, d)`` with 0-based calendar day
+    ``7k + d`` is kept when ``7k + d < dropout_day - 1``.
+    """
+    n_u, n_w, n_d, n_t = pi_shape
+    day = (np.arange(n_w)[:, None] * DAYS_PER_WEEK + np.arange(n_d)[None, :])
+    day = np.broadcast_to(day[None, :, :, None], pi_shape)
+    dd = np.asarray(dropout_day)[:, None, None, None]
+    return (dd <= 0) | (day < dd - 1)
+
+
+def _never_sd_by_uid(arms, seeds):
+    """SD of the CAE total over all weeks under never-send, per participant type."""
+    totals = {}
+    for s in seeds:
+        r = arms[NEVER][s]
+        if r["uids"] is None:
+            return None
+        for u, g in zip(r["uids"], np.nansum(r["cae"], axis=1)):
+            totals.setdefault(int(u), []).append(float(g))
+    return {u: float(np.std(v, ddof=1)) for u, v in totals.items() if len(v) > 1}
+
+
+def _std_diff_per_seed(arms, a, ref, seeds, sd):
+    """Per seed: mean over participants of (G_a - G_ref) / sd_uid (STE units)."""
+    out = []
+    for s in seeds:
+        ga = np.nansum(arms[a][s]["cae"], axis=1)
+        gr = np.nansum(arms[ref][s]["cae"], axis=1)
+        den = np.array([sd.get(int(u), np.nan) for u in arms[a][s]["uids"]])
+        out.append(np.nanmean((ga - gr) / den))
+    return np.asarray(out, dtype=float)
+
+
+def _send_prob(r):
+    """Mean recorded probability over pre-dropout decisions of weeks >= 2."""
+    pi = r["pi"]
+    if pi.shape[1] < 2:
+        return np.nan
+    m = pre_dropout_mask(pi.shape, r["dropout_day"])
+    return float(np.nanmean(pi[:, 1:][m[:, 1:]]))
+
+
 def summarize_testbed(arms, nweek):
     """Rows of the comparison table for one testbed (paired by seed)."""
     present = [a for a in ORDER if a in arms]
@@ -167,34 +220,83 @@ def summarize_testbed(arms, nweek):
         return [], seeds
     cae_mean = {a: _per_seed(arms[a], seeds, lambda r: np.nanmean(r["cae"]))
                 for a in present}
+    sd = _never_sd_by_uid(arms, seeds) if NEVER in arms else None
     rows = []
     for a in present:
         m, se = _mean_se(cae_mean[a])
         row = {"algorithm": a, "label": LABELS.get(a, a), "n_seeds": len(seeds),
                "mean_cae": m, "se_cae": se}
         for ref, key in ((NEVER, "never"), (RANDOM, "random"), (BASE, "base")):
-            if ref in cae_mean and a != ref:
-                d, dse = _mean_se(cae_mean[a] - cae_mean[ref])
-            else:
-                d, dse = np.nan, np.nan
+            ok = ref in cae_mean and a != ref
+            d, dse = _mean_se(cae_mean[a] - cae_mean[ref]) if ok else (np.nan, np.nan)
             row[f"diff_vs_{key}"], row[f"se_diff_vs_{key}"] = d, dse
-        # Send probability over the RL weeks (week 1 is randomized at 0.5).
-        row["send_prob_rl_weeks"] = _mean_se(_per_seed(
-            arms[a], seeds, lambda r: np.nanmean(r["pi"][:, 1:]) if r["pi"].shape[1] > 1
-            else np.nan))[0]
+            if sd is not None and ok:
+                z, zse = _mean_se(_std_diff_per_seed(arms, a, ref, seeds, sd))
+            else:
+                z, zse = np.nan, np.nan
+            row[f"std_diff_vs_{key}"], row[f"se_std_diff_vs_{key}"] = z, zse
+        row["send_prob_rl_weeks"] = _mean_se(_per_seed(arms[a], seeds, _send_prob))[0]
         day = np.concatenate([arms[a][s]["dropout_day"] for s in seeds])
         row["dropout_by_end"] = float(np.mean((day > 0) & (day <= 7 * nweek)))
         rows.append(row)
     return rows, seeds
 
 
-def _fmt(m, se, digits=3):
+def policy_diagnostics(arms, seeds, nweek):
+    """Does the RL randomization probability move away from 0.5?
+
+    Pre-dropout decisions only. Returns ``(weekly, spread)``: the weekly
+    mean probability by algorithm, and for each algorithm the spread of
+    participant-level mean probabilities over the last 12 weeks plus the
+    share of decisions at the clipping bounds or at least 0.2 from 0.5.
+    """
+    weekly, spread = [], []
+    last = max(1, nweek - 11)          # first week (1-based) of the last 12
+    for a in RL_ARMS:
+        if a not in arms:
+            continue
+        num = np.zeros(nweek)
+        den = np.zeros(nweek)
+        part_means, n_dec, n_clip, n_far = [], 0, 0, 0
+        for s in seeds:
+            r = arms[a][s]
+            pi = r["pi"]
+            m = pre_dropout_mask(pi.shape, r["dropout_day"])
+            num += np.nansum(np.where(m, pi, 0.0), axis=(0, 2, 3))
+            den += m.sum(axis=(0, 2, 3))
+            rl = pi[:, 1:][m[:, 1:]]
+            n_dec += rl.size
+            n_clip += int(np.sum((rl <= CLIP + 1e-9) | (rl >= 1 - CLIP - 1e-9)))
+            n_far += int(np.sum(np.abs(rl - 0.5) >= 0.2))
+            tail_pi, tail_m = pi[:, last - 1:], m[:, last - 1:]
+            cnt = tail_m.sum(axis=(1, 2, 3))
+            tot = np.where(tail_m, tail_pi, 0.0).sum(axis=(1, 2, 3))
+            part_means.extend((tot[cnt > 0] / cnt[cnt > 0]).tolist())
+        wk = np.where(den > 0, num / np.maximum(den, 1), np.nan)
+        for w in range(nweek):
+            weekly.append({"algorithm": a, "week": w + 1, "mean_pi": float(wk[w]),
+                           "n_decisions": int(den[w])})
+        pm = np.asarray(part_means, dtype=float)
+        spread.append({
+            "algorithm": a, "label": LABELS[a],
+            "n_participants": int(pm.size),
+            "sd_participant_mean": float(np.std(pm, ddof=1)) if pm.size > 1 else np.nan,
+            "q10": float(np.quantile(pm, 0.10)) if pm.size else np.nan,
+            "q50": float(np.quantile(pm, 0.50)) if pm.size else np.nan,
+            "q90": float(np.quantile(pm, 0.90)) if pm.size else np.nan,
+            "share_at_clip": n_clip / n_dec if n_dec else np.nan,
+            "share_far_from_half": n_far / n_dec if n_dec else np.nan,
+        })
+    return weekly, spread
+
+
+def _fmt(m, se, digits=4):
     if not np.isfinite(m):
         return "–"
     return f"{m:.{digits}f} ({se:.{digits}f})" if np.isfinite(se) else f"{m:.{digits}f}"
 
 
-def testbed_markdown(name, rows, notes, checks, nweek=36):
+def testbed_markdown(name, rows, notes, checks, nweek=36, weekly=(), spread=()):
     lines = [f"## {name}", ""]
     lines += [f"- {n}" for n in notes]
     if checks:
@@ -203,15 +305,33 @@ def testbed_markdown(name, rows, notes, checks, nweek=36):
         lines.append(f"- Benchmarks across settings: {status}")
     lines += ["",
               "| Algorithm | Mean CAE | Δ vs never | Δ vs random | Δ vs base RLSVI "
-              f"| Send prob. (wk ≥ 2) | Dropout by wk {nweek} |",
-              "|---|---|---|---|---|---|---|"]
+              "| Δ vs never (STE units) | Δ vs random (STE units) "
+              f"| Send prob. (wk ≥ 2, before dropout) | Dropout by wk {nweek} |",
+              "|---|---|---|---|---|---|---|---|---|"]
     for r in rows:
         lines.append(
-            f"| {r['label']} | {_fmt(r['mean_cae'], r['se_cae'])} "
+            f"| {r['label']} | {_fmt(r['mean_cae'], r['se_cae'], 3)} "
             f"| {_fmt(r['diff_vs_never'], r['se_diff_vs_never'])} "
             f"| {_fmt(r['diff_vs_random'], r['se_diff_vs_random'])} "
             f"| {_fmt(r['diff_vs_base'], r['se_diff_vs_base'])} "
+            f"| {_fmt(r['std_diff_vs_never'], r['se_std_diff_vs_never'], 3)} "
+            f"| {_fmt(r['std_diff_vs_random'], r['se_std_diff_vs_random'], 3)} "
             f"| {r['send_prob_rl_weeks']:.3f} | {100 * r['dropout_by_end']:.1f}% |")
+    if spread:
+        wks = [w for w in DIAG_WEEKS if w <= nweek]
+        wk = {(d["algorithm"], d["week"]): d["mean_pi"] for d in weekly}
+        lines += ["", "**RL randomization probability (before dropout)**", "",
+                  "| Algorithm | " + " | ".join(f"wk {w}" for w in wks)
+                  + f" | SD of participant means (wk {max(1, nweek - 11)}–{nweek}) "
+                  "| 10% / 50% / 90% | At clip bounds | ≥ 0.2 from 0.5 |",
+                  "|---|" + "---|" * (len(wks) + 4)]
+        for d in spread:
+            a = d["algorithm"]
+            lines.append(
+                f"| {d['label']} | " + " | ".join(f"{wk.get((a, w), np.nan):.3f}" for w in wks)
+                + f" | {d['sd_participant_mean']:.3f} "
+                f"| {d['q10']:.2f} / {d['q50']:.2f} / {d['q90']:.2f} "
+                f"| {100 * d['share_at_clip']:.1f}% | {100 * d['share_far_from_half']:.1f}% |")
     lines.append("")
     return lines
 
@@ -243,8 +363,12 @@ def main(argv=None):
           "Realized weekly CAE, raw 1–7 scale, all simulated weeks (baseline excluded). "
           "Entries are means across seeds with standard errors in parentheses; "
           "each seed is one simulated trial of 75 participants, and differences "
-          "are paired by seed.", ""]
-    long_rows, cross = [], {}
+          "are paired by seed. STE units: each participant's difference in the "
+          "CAE total over all weeks is divided by the SD of that total under "
+          "never-send for the same participant type, then averaged (the scale "
+          "of the STE). Send probabilities use decisions before permanent "
+          "dropout only.", ""]
+    long_rows, cross, weekly_rows, spread_rows = [], {}, [], []
     for i in idx:
         spec = cat[i]
         name = _testbed_name(spec)
@@ -259,6 +383,7 @@ def main(argv=None):
                 nweek = nweek or nw
         merged, checks = merge_settings(loaded)
         rows, seeds = summarize_testbed(merged, nweek or 36)
+        weekly, spread = policy_diagnostics(merged, seeds, nweek or 36) if seeds else ([], [])
         notes.append(f"seeds used (present for every algorithm): {len(seeds)}")
         print(f"[{i}] {name}: {len(rows)} algorithms, {len(seeds)} paired seeds")
         for c in checks:
@@ -267,14 +392,19 @@ def main(argv=None):
                       f"{c['setting']} (max |diff| {c['max_abs_diff']:.3g})")
         if not rows:
             notes.append("no results yet")
-        md += testbed_markdown(f"Testbed {i}: {name}", rows, notes, checks, nweek or 36)
+        md += testbed_markdown(f"Testbed {i}: {name}", rows, notes, checks,
+                               nweek or 36, weekly, spread)
+        for d in weekly:
+            weekly_rows.append({"testbed_index": i, "testbed": name, **d})
+        for d in spread:
+            spread_rows.append({"testbed_index": i, "testbed": name, **d})
         for r in rows:
             long_rows.append({"testbed_index": i, "testbed": name, **r})
-            cross.setdefault(r["label"], {})[i] = _fmt(r["diff_vs_random"],
-                                                       r["se_diff_vs_random"])
+            cross.setdefault(r["label"], {})[i] = _fmt(r["std_diff_vs_random"],
+                                                       r["se_std_diff_vs_random"], 3)
 
     if len(idx) > 1 and cross:
-        md += ["## Difference from random (p = 0.5), all testbeds", "",
+        md += ["## Difference from random (p = 0.5) in STE units, all testbeds", "",
                "| Algorithm | " + " | ".join(f"{i}: {_testbed_name(cat[i])}" for i in idx) + " |",
                "|---|" + "---|" * len(idx)]
         for a in ORDER:
@@ -285,6 +415,8 @@ def main(argv=None):
 
     (out / "summary.md").write_text("\n".join(md), encoding="utf-8")
     pd.DataFrame(long_rows).to_csv(out / "results_long.csv", index=False)
+    pd.DataFrame(weekly_rows).to_csv(out / "policy_by_week.csv", index=False)
+    pd.DataFrame(spread_rows).to_csv(out / "policy_spread.csv", index=False)
     print(f"Saved {out / 'summary.md'} and {out / 'results_long.csv'}")
     return out
 
