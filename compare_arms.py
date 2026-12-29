@@ -31,7 +31,9 @@ Usage (repository root)::
 Output: ``comparisons/<name>_<timestamp>/`` with ``summary.md`` (one table
 per testbed with a diagnostic of the RL randomization probabilities, plus a
 cross-testbed table of differences from random in STE units),
-``results_long.csv``, ``policy_by_week.csv`` and ``policy_spread.csv``.
+``results_long.csv``, ``policy_by_week.csv``, ``policy_spread.csv``,
+``policy_direction.csv`` (does the policy of a participant type follow its
+true benefit of sending) and ``policy_by_type.csv``.
 """
 
 from __future__ import annotations
@@ -290,13 +292,82 @@ def policy_diagnostics(arms, seeds, nweek):
     return weekly, spread
 
 
+def _rank(x):
+    return pd.Series(x).rank().to_numpy()
+
+
+def direction_diagnostics(arms, seeds, nweek):
+    """Is the RL policy of a participant type aligned with its true benefit?
+
+    For each participant type ``u``, the benefit of sending is
+    ``mean(G_always - G_never) / sd_u`` over all draws of ``u`` (STE units;
+    positive means sending more is better). For each RL arm, ``pi_u`` is the
+    mean, over the draws of ``u``, of the participant's mean randomization
+    probability in the last 12 weeks before dropout. A policy that learns the
+    individual effect gives a positive correlation between ``pi_u`` and the
+    benefit. ``share_between_types`` is the share of the variance of the
+    draw-level mean probability explained by the participant type: near 0
+    means the same type gets unrelated policies in different trials, i.e.
+    the individual policy is mostly noise.
+    """
+    if NEVER not in arms or "always_send" not in arms:
+        return [], []
+    sd = _never_sd_by_uid(arms, seeds)
+    if sd is None:
+        return [], []
+    benefit = {}
+    for s in seeds:
+        ga = np.nansum(arms["always_send"][s]["cae"], axis=1)
+        gn = np.nansum(arms[NEVER][s]["cae"], axis=1)
+        for u, d in zip(arms[NEVER][s]["uids"], ga - gn):
+            benefit.setdefault(int(u), []).append(float(d))
+    benefit = {u: np.mean(v) / sd[u] for u, v in benefit.items() if sd.get(u, 0) > 0}
+    last = max(1, nweek - 11)
+    rows, per_type = [], {}
+    for a in RL_ARMS:
+        if a not in arms:
+            continue
+        draw_pi = {}
+        for s in seeds:
+            r = arms[a][s]
+            pi = r["pi"][:, last - 1:]
+            m = pre_dropout_mask(r["pi"].shape, r["dropout_day"])[:, last - 1:]
+            cnt = m.sum(axis=(1, 2, 3))
+            tot = np.where(m, pi, 0.0).sum(axis=(1, 2, 3))
+            for u, c, t in zip(r["uids"], cnt, tot):
+                if c > 0:
+                    draw_pi.setdefault(int(u), []).append(t / c)
+        types = sorted(u for u in draw_pi if u in benefit and len(draw_pi[u]) > 1)
+        if len(types) < 3:
+            continue
+        pi_u = np.array([np.mean(draw_pi[u]) for u in types])
+        b_u = np.array([benefit[u] for u in types])
+        allv = np.concatenate([draw_pi[u] for u in types])
+        within = np.mean([np.var(draw_pi[u], ddof=1) for u in types])
+        n_bar = np.mean([len(draw_pi[u]) for u in types])
+        between = max(np.var(pi_u, ddof=1) - within / n_bar, 0.0)
+        rows.append({
+            "algorithm": a, "label": LABELS[a], "n_types": len(types),
+            "corr_pearson": float(np.corrcoef(pi_u, b_u)[0, 1]),
+            "corr_spearman": float(np.corrcoef(_rank(pi_u), _rank(b_u))[0, 1]),
+            "slope": float(np.polyfit(b_u, pi_u, 1)[0]),
+            "sd_type_mean_pi": float(np.std(pi_u, ddof=1)),
+            "share_between_types": float(between / (between + within)),
+            "n_draws": int(allv.size),
+        })
+        for u, p_, b in zip(types, pi_u, b_u):
+            per_type.setdefault(u, {"uid": u, "benefit_always_vs_never": b})[a] = p_
+    return rows, list(per_type.values())
+
+
 def _fmt(m, se, digits=4):
     if not np.isfinite(m):
         return "–"
     return f"{m:.{digits}f} ({se:.{digits}f})" if np.isfinite(se) else f"{m:.{digits}f}"
 
 
-def testbed_markdown(name, rows, notes, checks, nweek=36, weekly=(), spread=()):
+def testbed_markdown(name, rows, notes, checks, nweek=36, weekly=(), spread=(),
+                     direction=()):
     lines = [f"## {name}", ""]
     lines += [f"- {n}" for n in notes]
     if checks:
@@ -332,6 +403,22 @@ def testbed_markdown(name, rows, notes, checks, nweek=36, weekly=(), spread=()):
                 + f" | {d['sd_participant_mean']:.3f} "
                 f"| {d['q10']:.2f} / {d['q50']:.2f} / {d['q90']:.2f} "
                 f"| {100 * d['share_at_clip']:.1f}% | {100 * d['share_far_from_half']:.1f}% |")
+    if direction:
+        n_t = direction[0]["n_types"]
+        lines += ["", f"**Does the policy follow the true benefit? ({n_t} participant types, "
+                  f"weeks {max(1, nweek - 11)}–{nweek})**", "",
+                  "Benefit of a type: always − never in STE units. Mean π of a type: "
+                  "averaged over its draws. Between-type share: share of the variance of a "
+                  "participant's mean π explained by the type (near 0 = the same type gets "
+                  "unrelated policies in different trials).", "",
+                  "| Algorithm | Corr. (Pearson) | Corr. (Spearman) | Slope of π on benefit "
+                  "| SD of type means | Between-type share |",
+                  "|---|---|---|---|---|---|"]
+        for d in direction:
+            lines.append(
+                f"| {d['label']} | {d['corr_pearson']:.2f} | {d['corr_spearman']:.2f} "
+                f"| {d['slope']:.3f} | {d['sd_type_mean_pi']:.3f} "
+                f"| {d['share_between_types']:.2f} |")
     lines.append("")
     return lines
 
@@ -369,6 +456,7 @@ def main(argv=None):
           "of the STE). Send probabilities use decisions before permanent "
           "dropout only.", ""]
     long_rows, cross, weekly_rows, spread_rows = [], {}, [], []
+    direction_rows, type_rows = [], []
     for i in idx:
         spec = cat[i]
         name = _testbed_name(spec)
@@ -384,6 +472,8 @@ def main(argv=None):
         merged, checks = merge_settings(loaded)
         rows, seeds = summarize_testbed(merged, nweek or 36)
         weekly, spread = policy_diagnostics(merged, seeds, nweek or 36) if seeds else ([], [])
+        direction, per_type = (direction_diagnostics(merged, seeds, nweek or 36)
+                               if seeds else ([], []))
         notes.append(f"seeds used (present for every algorithm): {len(seeds)}")
         print(f"[{i}] {name}: {len(rows)} algorithms, {len(seeds)} paired seeds")
         for c in checks:
@@ -393,7 +483,11 @@ def main(argv=None):
         if not rows:
             notes.append("no results yet")
         md += testbed_markdown(f"Testbed {i}: {name}", rows, notes, checks,
-                               nweek or 36, weekly, spread)
+                               nweek or 36, weekly, spread, direction)
+        for d in direction:
+            direction_rows.append({"testbed_index": i, "testbed": name, **d})
+        for d in per_type:
+            type_rows.append({"testbed_index": i, "testbed": name, **d})
         for d in weekly:
             weekly_rows.append({"testbed_index": i, "testbed": name, **d})
         for d in spread:
@@ -417,6 +511,8 @@ def main(argv=None):
     pd.DataFrame(long_rows).to_csv(out / "results_long.csv", index=False)
     pd.DataFrame(weekly_rows).to_csv(out / "policy_by_week.csv", index=False)
     pd.DataFrame(spread_rows).to_csv(out / "policy_spread.csv", index=False)
+    pd.DataFrame(direction_rows).to_csv(out / "policy_direction.csv", index=False)
+    pd.DataFrame(type_rows).to_csv(out / "policy_by_type.csv", index=False)
     print(f"Saved {out / 'summary.md'} and {out / 'results_long.csv'}")
     return out
 
