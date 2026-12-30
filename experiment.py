@@ -3442,6 +3442,14 @@ ALGORITHMS = {
 BASE_ONLY_ALGORITHMS = ("rl_v1_base_g09", "never_send", "always_send", "random_send")
 if BELIEF_METHOD != "ensemble_em" or COUPLING != "plugin":
     ALGORITHMS = {n: ALGORITHMS[n] for n in BASE_ONLY_ALGORITHMS}
+# ADAPR_ALGORITHMS=a,b,c runs only these arms (e.g. a long-horizon check of the
+# base algorithm). Unknown names are an error.
+_ARM_SUBSET = [a.strip() for a in os.getenv("ADAPR_ALGORITHMS", "").split(",") if a.strip()]
+if _ARM_SUBSET:
+    _unknown = sorted(set(_ARM_SUBSET) - set(ALGORITHMS))
+    if _unknown:
+        raise ValueError(f"ADAPR_ALGORITHMS has unknown or unavailable arms: {_unknown}")
+    ALGORITHMS = {n: ALGORITHMS[n] for n in ALGORITHMS if n in _ARM_SUBSET}
 
 
 _setup_log("Runner functions defined.")

@@ -13,6 +13,7 @@
 ENV_VARIANT="${ENV_VARIANT:-env_para_vanilla}"
 ACTION_BLOCK_C="${ACTION_BLOCK_C:-1}"
 ACTION_BLOCK_MAIN="${ACTION_BLOCK_MAIN:-0}"
+NWEEK="${NWEEK:-36}"
 PRIOR_MODE="${PRIOR_MODE:-saved}"
 ZERO_CENTRE_POLICY_PRIORS="${ZERO_CENTRE_POLICY_PRIORS:-0}"
 ADAPR_BELIEF="${ADAPR_BELIEF:-ensemble_em}"
@@ -44,6 +45,9 @@ export ADAPR_ACTIVITY ADAPR_STAYER_FRACTION ADAPR_MISSPEC
 if [ -z "${RESULTS_ROOT:-}" ]; then
   RESULTS_ROOT="$(python3 -c "from testbed import resolve_testbed_spec; print(resolve_testbed_spec('${ENV_VARIANT}').results_root)")"
   RESULTS_ROOT="${SLURM_SUBMIT_DIR}/${RESULTS_ROOT}"
+  if [ "${NWEEK}" != "36" ]; then
+    RESULTS_ROOT="${RESULTS_ROOT}_w${NWEEK}"
+  fi
   if [ "${ACTION_BLOCK_MAIN}" = "1" ]; then
     RESULTS_ROOT="${RESULTS_ROOT}_action_main"
   elif [ "${ACTION_BLOCK_C}" = "0" ]; then

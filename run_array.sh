@@ -104,6 +104,10 @@ fi
 if [ -z "${RESULTS_ROOT:-}" ]; then
   RESULTS_ROOT="$(python3 -c "from testbed import resolve_testbed_spec; print(resolve_testbed_spec('${ENV_VARIANT}').results_root)")"
   RESULTS_ROOT="${SLURM_SUBMIT_DIR}/${RESULTS_ROOT}"
+  # Horizons other than 36 weeks get their own folder.
+  if [ "${NWEEK}" != "36" ]; then
+    RESULTS_ROOT="${RESULTS_ROOT}_w${NWEEK}"
+  fi
   if [ "${ACTION_BLOCK_MAIN}" = "1" ]; then
     RESULTS_ROOT="${RESULTS_ROOT}_action_main"
   elif [ "${ACTION_BLOCK_C}" = "0" ]; then
@@ -144,6 +148,7 @@ echo "ACTION_BLOCK_MAIN=${ACTION_BLOCK_MAIN}"
 echo "ADAPR_BELIEF=${ADAPR_BELIEF}"
 echo "ADAPR_COUPLING=${ADAPR_COUPLING}"
 echo "NWEEK=${NWEEK}"
+echo "ADAPR_ALGORITHMS=${ADAPR_ALGORITHMS:-<all>}"
 echo "RESULTS_ROOT=${RESULTS_ROOT}"
 echo "SAVE_MODE=${SAVE_MODE}"
 echo "seed-idx=${SLURM_ARRAY_TASK_ID}"

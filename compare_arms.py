@@ -606,6 +606,10 @@ def main(argv=None):
     ap.add_argument("--out", type=Path, default=Path("comparisons"))
     ap.add_argument("--no-figures", action="store_true",
                     help="skip the paper figures and LaTeX tables")
+    ap.add_argument("--activity", choices=("on", "off"), default="on",
+                    help="off: runs with the engagement process turned off")
+    ap.add_argument("--nweek", type=int, default=36,
+                    help="horizon of the runs; folders of other horizons end in _w<N>")
     ap.add_argument("--action-block", choices=("full", "no_c", "main"), default="full",
                     help="no_c: ACTION_BLOCK_C=0 runs; main: ACTION_BLOCK_MAIN=1 runs")
     ap.add_argument("--prior-mode", choices=("saved", "loo"), default="saved",
@@ -618,6 +622,10 @@ def main(argv=None):
     else:
         idx = list(args.testbed_index)
     tag = f"layer{args.layer}" if args.layer is not None else "testbeds_" + "-".join(map(str, idx))
+    if args.activity == "off":
+        tag += "_gapoff"
+    if args.nweek != 36:
+        tag += f"_w{args.nweek}"
     if args.action_block != "full":
         tag += f"_{args.action_block}"
     if args.prior_mode == "loo":
@@ -640,13 +648,14 @@ def main(argv=None):
          "types": {}, "variance": {}, "testbeds": []}
     nweek_all = 36
     for i in idx:
-        spec = cat[i]
+        spec = cat[i] if args.activity == "on" else cat[i].with_activity("off")
         name = _testbed_name(spec)
         loaded, notes, nweek = {}, [], None
         for setting, suffix in SETTINGS.items():
             pm = "_loo" if args.prior_mode == "loo" else ""
             ab = {"full": "", "no_c": "_no_action_c", "main": "_action_main"}[args.action_block]
-            root = args.project_root / f"{spec.results_root}{ab}{pm}{suffix}"
+            wk = f"_w{args.nweek}" if args.nweek != 36 else ""
+            root = args.project_root / f"{spec.results_root}{wk}{ab}{pm}{suffix}"
             arms = EXPERIMENT_ALGORITHMS if setting == "default" else (BASE, *BENCHMARKS)
             data, nw, note = load_setting(root, arms, args.n_seeds, args.params_dir)
             notes.append(note)
