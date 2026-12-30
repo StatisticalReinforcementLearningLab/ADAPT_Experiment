@@ -27,13 +27,15 @@ Usage (repository root)::
     python compare_arms.py --layer 1          # testbeds 0-5
     python compare_arms.py --testbed-index 2
     python compare_arms.py --layer 1 --n-seeds 1000
+    python compare_arms.py --layer 1 --prior-mode loo   # PRIOR_MODE=loo runs
 
 Output: ``comparisons/<name>_<timestamp>/`` with ``summary.md`` (one table
 per testbed with a diagnostic of the RL randomization probabilities, plus a
 cross-testbed table of differences from random in STE units),
 ``results_long.csv``, ``policy_by_week.csv``, ``policy_spread.csv``,
 ``policy_direction.csv`` (does the policy of a participant type follow its
-true benefit of sending) and ``policy_by_type.csv``.
+true benefit of sending), ``policy_by_type.csv``, ``cumulative_differences.csv``
+and ``paper/`` (PDF figures and LaTeX tables, see ``paper_figures.py``).
 """
 
 from __future__ import annotations
@@ -53,7 +55,8 @@ from aggregate import (
     discover_run_dirs,
     resolve_denorm_params_dir,
 )
-from algorithm_helpers import EXPERIMENT_ALGORITHMS, EXPERIMENT_ALGORITHM_LABELS
+import paper_figures
+from algorithm_helpers import EXPERIMENT_ALGORITHMS
 from testbed import catalog
 from vani_env import denormalize_CAE
 
@@ -247,12 +250,12 @@ def summarize_testbed(arms, nweek):
 def policy_diagnostics(arms, seeds, nweek):
     """Does the RL randomization probability move away from 0.5?
 
-    Pre-dropout decisions only. Returns ``(weekly, spread)``: the weekly
+    Pre-dropout decisions only. Returns ``(weekly, spread, part_means)``: the weekly
     mean probability by algorithm, and for each algorithm the spread of
     participant-level mean probabilities over the last 12 weeks plus the
     share of decisions at the clipping bounds or at least 0.2 from 0.5.
     """
-    weekly, spread = [], []
+    weekly, spread, part_by_arm = [], [], {}
     last = max(1, nweek - 11)          # first week (1-based) of the last 12
     for a in RL_ARMS:
         if a not in arms:
@@ -279,6 +282,7 @@ def policy_diagnostics(arms, seeds, nweek):
             weekly.append({"algorithm": a, "week": w + 1, "mean_pi": float(wk[w]),
                            "n_decisions": int(den[w])})
         pm = np.asarray(part_means, dtype=float)
+        part_by_arm[a] = pm
         spread.append({
             "algorithm": a, "label": LABELS[a],
             "n_participants": int(pm.size),
@@ -289,7 +293,7 @@ def policy_diagnostics(arms, seeds, nweek):
             "share_at_clip": n_clip / n_dec if n_dec else np.nan,
             "share_far_from_half": n_far / n_dec if n_dec else np.nan,
         })
-    return weekly, spread
+    return weekly, spread, part_by_arm
 
 
 def _rank(x):
@@ -435,6 +439,10 @@ def main(argv=None):
     ap.add_argument("--params-dir", type=Path, default=None,
                     help="folder with std_params.json, if config paths are stale")
     ap.add_argument("--out", type=Path, default=Path("comparisons"))
+    ap.add_argument("--no-figures", action="store_true",
+                    help="skip the paper figures and LaTeX tables")
+    ap.add_argument("--prior-mode", choices=("saved", "loo"), default="saved",
+                    help="loo: read the PRIOR_MODE=loo folders (suffix _loo_...)")
     args = ap.parse_args(argv)
 
     cat = catalog()
@@ -443,6 +451,8 @@ def main(argv=None):
     else:
         idx = list(args.testbed_index)
     tag = f"layer{args.layer}" if args.layer is not None else "testbeds_" + "-".join(map(str, idx))
+    if args.prior_mode == "loo":
+        tag += "_loo"
     out = args.out / f"{tag}_{datetime.now().strftime('%Y%m%d-%H%M%S')}"
     out.mkdir(parents=True, exist_ok=True)
 
@@ -457,12 +467,16 @@ def main(argv=None):
           "dropout only.", ""]
     long_rows, cross, weekly_rows, spread_rows = [], {}, [], []
     direction_rows, type_rows = [], []
+    P = {"cum": {}, "weekly": {}, "part": {}, "spread": {}, "direction": {},
+         "types": {}, "testbeds": []}
+    nweek_all = 36
     for i in idx:
         spec = cat[i]
         name = _testbed_name(spec)
         loaded, notes, nweek = {}, [], None
         for setting, suffix in SETTINGS.items():
-            root = args.project_root / f"{spec.results_root}{suffix}"
+            pm = "_loo" if args.prior_mode == "loo" else ""
+            root = args.project_root / f"{spec.results_root}{pm}{suffix}"
             arms = EXPERIMENT_ALGORITHMS if setting == "default" else (BASE, *BENCHMARKS)
             data, nw, note = load_setting(root, arms, args.n_seeds, args.params_dir)
             notes.append(note)
@@ -471,9 +485,17 @@ def main(argv=None):
                 nweek = nweek or nw
         merged, checks = merge_settings(loaded)
         rows, seeds = summarize_testbed(merged, nweek or 36)
-        weekly, spread = policy_diagnostics(merged, seeds, nweek or 36) if seeds else ([], [])
+        weekly, spread, part = (policy_diagnostics(merged, seeds, nweek or 36)
+                                if seeds else ([], [], {}))
+        if seeds:
+            P["cum"][i] = paper_figures.cum_series(merged, seeds)
+            P["weekly"][i], P["part"][i], P["spread"][i] = weekly, part, spread
+        nweek_all = nweek or nweek_all
         direction, per_type = (direction_diagnostics(merged, seeds, nweek or 36)
                                if seeds else ([], []))
+        if seeds:
+            P["direction"][i], P["types"][i] = direction, per_type
+            P["testbeds"].append((i, paper_figures.testbed_title(spec)))
         notes.append(f"seeds used (present for every algorithm): {len(seeds)}")
         print(f"[{i}] {name}: {len(rows)} algorithms, {len(seeds)} paired seeds")
         for c in checks:
@@ -513,6 +535,14 @@ def main(argv=None):
     pd.DataFrame(spread_rows).to_csv(out / "policy_spread.csv", index=False)
     pd.DataFrame(direction_rows).to_csv(out / "policy_direction.csv", index=False)
     pd.DataFrame(type_rows).to_csv(out / "policy_by_type.csv", index=False)
+    pd.DataFrame([{"testbed_index": i, **r} for i, rows_ in P["cum"].items()
+                  for r in rows_]).to_csv(out / "cumulative_differences.csv", index=False)
+    if P["testbeds"] and not args.no_figures:
+        paper = paper_figures.make_all(
+            out, P["testbeds"], cat, long_rows=long_rows, cum=P["cum"],
+            weekly=P["weekly"], part_means=P["part"], types=P["types"],
+            direction=P["direction"], spread=P["spread"], nweek=nweek_all)
+        print(f"Saved paper figures and tables in {paper}")
     print(f"Saved {out / 'summary.md'} and {out / 'results_long.csv'}")
     return out
 
