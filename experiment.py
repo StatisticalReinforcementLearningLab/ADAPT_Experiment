@@ -260,6 +260,8 @@ from algorithm_helpers import (  # WeekPacket.k = RL week (0-based)
     SOFTMAX_TAU,
     ENSEMBLE_ACTION_MODE,
     set_action_block_include_c,
+    set_action_block_main_only,
+    ACTION_BLOCK_MAIN_ONLY,
     action_block_include_m,
     pad_q_prior_action_time,
     pad_prior_append,
@@ -3668,6 +3670,14 @@ if __name__ == "__main__":
         ),
     )
     parser.add_argument(
+        "--action-block-main",
+        action="store_true",
+        help=(
+            "Q action block A*1 only (main effect of sending, no effect "
+            "modifiers). Also set by ACTION_BLOCK_MAIN=1. Use default priors."
+        ),
+    )
+    parser.add_argument(
         "--results-root",
         type=Path,
         default=None,
@@ -3727,9 +3737,11 @@ if __name__ == "__main__":
 
     include_action_c = ACTION_BLOCK_INCLUDE_C and (not args.no_action_c)
     set_action_block_include_c(include_action_c)
+    action_main_only = ACTION_BLOCK_MAIN_ONLY or args.action_block_main
+    set_action_block_main_only(action_main_only)
     _refresh_phi_dims()
     print(
-        f"Q action block C={'on' if include_action_c else 'off'} "
+        f"Q action block: {'A*1 only' if action_main_only else ('C on' if include_action_c else 'C off')} "
         f"(p_rl_micro={P_RL_MICRO})"
     )
 
@@ -3993,8 +4005,9 @@ if __name__ == "__main__":
             },
             "stage2_fold_n": int((_STAGE2_FOLD_STATS or {}).get("n", 0)),
             "loo_prior_cache_size": len(_LOO_PRIOR_CACHE) if args.prior_mode == "loo" else 0,
-            "action_block_include_c": include_action_c,
-            "action_block_include_time": True,
+            "action_block_include_c": include_action_c and not action_main_only,
+            "action_block_include_time": not action_main_only,
+            "action_block_main_only": action_main_only,
             "timing_probe": True,
             "residual_rho_fallback": 0.89,
             "p_rl_micro":      P_RL_MICRO,

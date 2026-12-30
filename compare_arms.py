@@ -28,6 +28,8 @@ Usage (repository root)::
     python compare_arms.py --testbed-index 2
     python compare_arms.py --layer 1 --n-seeds 1000
     python compare_arms.py --layer 1 --prior-mode loo   # PRIOR_MODE=loo runs
+    python compare_arms.py --layer 1 --action-block no_c   # ACTION_BLOCK_C=0 runs
+    python compare_arms.py --layer 1 --action-block main   # ACTION_BLOCK_MAIN=1 runs
 
 Output: ``comparisons/<name>_<timestamp>/`` with ``summary.md`` (one table
 per testbed with a diagnostic of the RL randomization probabilities, plus a
@@ -594,6 +596,8 @@ def main(argv=None):
     ap.add_argument("--out", type=Path, default=Path("comparisons"))
     ap.add_argument("--no-figures", action="store_true",
                     help="skip the paper figures and LaTeX tables")
+    ap.add_argument("--action-block", choices=("full", "no_c", "main"), default="full",
+                    help="no_c: ACTION_BLOCK_C=0 runs; main: ACTION_BLOCK_MAIN=1 runs")
     ap.add_argument("--prior-mode", choices=("saved", "loo"), default="saved",
                     help="loo: read the PRIOR_MODE=loo folders (suffix _loo_...)")
     args = ap.parse_args(argv)
@@ -604,6 +608,8 @@ def main(argv=None):
     else:
         idx = list(args.testbed_index)
     tag = f"layer{args.layer}" if args.layer is not None else "testbeds_" + "-".join(map(str, idx))
+    if args.action_block != "full":
+        tag += f"_{args.action_block}"
     if args.prior_mode == "loo":
         tag += "_loo"
     out = args.out / f"{tag}_{datetime.now().strftime('%Y%m%d-%H%M%S')}"
@@ -629,7 +635,8 @@ def main(argv=None):
         loaded, notes, nweek = {}, [], None
         for setting, suffix in SETTINGS.items():
             pm = "_loo" if args.prior_mode == "loo" else ""
-            root = args.project_root / f"{spec.results_root}{pm}{suffix}"
+            ab = {"full": "", "no_c": "_no_action_c", "main": "_action_main"}[args.action_block]
+            root = args.project_root / f"{spec.results_root}{ab}{pm}{suffix}"
             arms = EXPERIMENT_ALGORITHMS if setting == "default" else (BASE, *BENCHMARKS)
             data, nw, note = load_setting(root, arms, args.n_seeds, args.params_dir)
             notes.append(note)

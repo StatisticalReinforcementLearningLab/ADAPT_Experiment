@@ -61,7 +61,12 @@ ACTION_BLOCK_INCLUDE_C = _env_flag("ACTION_BLOCK_C", True)
 # When True, also append the five mediator EWMAs to the action block so they
 # enter Q(s,1)−Q(s,0). Default off (V1–V10). V11 enables this in-process.
 ACTION_BLOCK_INCLUDE_M = _env_flag("ACTION_BLOCK_M", False)
-# A × [weekday_vs_weekend, slot_pm] is always in the walking advantage.
+# ACTION_BLOCK_MAIN=1: the action block is ``A * 1`` only (a main effect of
+# sending, no effect modifiers). Overrides ACTION_BLOCK_C and ACTION_BLOCK_M.
+# Use with default priors (the saved priors have the full block).
+ACTION_BLOCK_MAIN_ONLY = _env_flag("ACTION_BLOCK_MAIN", False)
+# A × [weekday_vs_weekend, slot_pm] is in the walking advantage unless
+# ACTION_BLOCK_MAIN=1.
 N_ACTION_TIME = 2
 ACTION_TIME_NAMES = ("weekday_vs_weekend", "slot_pm")
 
@@ -69,6 +74,11 @@ ACTION_TIME_NAMES = ("weekday_vs_weekend", "slot_pm")
 def set_action_block_include_c(include_c):
     global ACTION_BLOCK_INCLUDE_C
     ACTION_BLOCK_INCLUDE_C = bool(include_c)
+
+
+def set_action_block_main_only(main_only):
+    global ACTION_BLOCK_MAIN_ONLY
+    ACTION_BLOCK_MAIN_ONLY = bool(main_only)
 
 
 def set_action_block_include_m(include_m):
@@ -161,7 +171,12 @@ def pad_prior_append(mu_0, Sigma_0, expected_p):
 
 
 def action_interact_vec(E_w, b_hat, b_tilde, C_dt, M_ewma=None, d=None, t=None):
-    """Action-interaction features ``[1, E, b̂, b̃, C, weekday, slot_pm]`` (+ ``M``)."""
+    """Action-interaction features ``[1, E, b̂, b̃, C, weekday, slot_pm]`` (+ ``M``).
+
+    With ``ACTION_BLOCK_MAIN_ONLY`` the block is ``[1]``.
+    """
+    if ACTION_BLOCK_MAIN_ONLY:
+        return np.ones(1, dtype=float)
     parts = [np.array([1.0, float(E_w), float(b_hat), float(b_tilde)], dtype=float)]
     if ACTION_BLOCK_INCLUDE_C:
         parts.append(np.asarray(C_dt, dtype=float).ravel())

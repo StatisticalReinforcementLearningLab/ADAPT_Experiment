@@ -12,6 +12,7 @@
 # ZERO_CENTRE_POLICY_PRIORS, ADAPR_BELIEF, ADAPR_COUPLING).
 ENV_VARIANT="${ENV_VARIANT:-env_para_vanilla}"
 ACTION_BLOCK_C="${ACTION_BLOCK_C:-1}"
+ACTION_BLOCK_MAIN="${ACTION_BLOCK_MAIN:-0}"
 PRIOR_MODE="${PRIOR_MODE:-saved}"
 ZERO_CENTRE_POLICY_PRIORS="${ZERO_CENTRE_POLICY_PRIORS:-0}"
 ADAPR_BELIEF="${ADAPR_BELIEF:-ensemble_em}"
@@ -43,7 +44,9 @@ export ADAPR_ACTIVITY ADAPR_STAYER_FRACTION ADAPR_MISSPEC
 if [ -z "${RESULTS_ROOT:-}" ]; then
   RESULTS_ROOT="$(python3 -c "from testbed import resolve_testbed_spec; print(resolve_testbed_spec('${ENV_VARIANT}').results_root)")"
   RESULTS_ROOT="${SLURM_SUBMIT_DIR}/${RESULTS_ROOT}"
-  if [ "${ACTION_BLOCK_C}" = "0" ]; then
+  if [ "${ACTION_BLOCK_MAIN}" = "1" ]; then
+    RESULTS_ROOT="${RESULTS_ROOT}_action_main"
+  elif [ "${ACTION_BLOCK_C}" = "0" ]; then
     RESULTS_ROOT="${RESULTS_ROOT}_no_action_c"
   fi
   if [ "${PRIOR_MODE}" = "loo" ]; then
