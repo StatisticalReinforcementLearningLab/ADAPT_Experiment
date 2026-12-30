@@ -170,6 +170,10 @@ def _mean_se(x):
 DAYS_PER_WEEK = 7          # calendar days per week in the simulator (incl. Sunday)
 CLIP = 0.1                 # clipping level of the RL randomization probability
 DIAG_WEEKS = (2, 4, 8, 12, 18, 24, 30, 36)
+# Histogram of decision-level probabilities. The probability is a vote
+# fraction k/B (B = 100), so bins of width 0.05 centred on multiples of 0.05
+# each hold five possible values and the histogram has no binning artefacts.
+PI_BINS = np.linspace(-0.025, 1.025, 22)
 RL_ARMS = [a for a in ORDER if a not in BENCHMARKS]
 
 
@@ -265,6 +269,7 @@ def policy_diagnostics(arms, seeds, nweek):
         num = np.zeros(nweek)
         den = np.zeros(nweek)
         part_means, n_dec, n_clip, n_far = [], 0, 0, 0
+        hist = np.zeros(len(PI_BINS) - 1)
         for s in seeds:
             r = arms[a][s]
             pi = r["pi"]
@@ -275,6 +280,7 @@ def policy_diagnostics(arms, seeds, nweek):
             n_dec += rl.size
             n_clip += int(np.sum((rl <= CLIP + 1e-9) | (rl >= 1 - CLIP - 1e-9)))
             n_far += int(np.sum(np.abs(rl - 0.5) >= 0.2))
+            hist += np.histogram(np.clip(rl, 0.0, 1.0), bins=PI_BINS)[0]
             tail_pi, tail_m = pi[:, last - 1:], m[:, last - 1:]
             cnt = tail_m.sum(axis=(1, 2, 3))
             tot = np.where(tail_m, tail_pi, 0.0).sum(axis=(1, 2, 3))
@@ -294,6 +300,7 @@ def policy_diagnostics(arms, seeds, nweek):
             "q90": float(np.quantile(pm, 0.90)) if pm.size else np.nan,
             "share_at_clip": n_clip / n_dec if n_dec else np.nan,
             "share_far_from_half": n_far / n_dec if n_dec else np.nan,
+            "hist": hist.tolist(),
         })
     return weekly, spread, part_by_arm
 
@@ -699,7 +706,13 @@ def main(argv=None):
     (out / "summary.md").write_text("\n".join(md), encoding="utf-8")
     pd.DataFrame(long_rows).to_csv(out / "results_long.csv", index=False)
     pd.DataFrame(weekly_rows).to_csv(out / "policy_by_week.csv", index=False)
-    pd.DataFrame(spread_rows).to_csv(out / "policy_spread.csv", index=False)
+    pd.DataFrame([{k: v for k, v in d.items() if k != "hist"} for d in spread_rows]
+                 ).to_csv(out / "policy_spread.csv", index=False)
+    pd.DataFrame([{"testbed_index": d["testbed_index"], "algorithm": d["algorithm"],
+                   "bin_left": float(PI_BINS[k]), "bin_right": float(PI_BINS[k + 1]),
+                   "count": int(c)}
+                  for d in spread_rows for k, c in enumerate(d.get("hist", []))]
+                 ).to_csv(out / "policy_histogram.csv", index=False)
     pd.DataFrame(direction_rows).to_csv(out / "policy_direction.csv", index=False)
     pd.DataFrame(type_rows).to_csv(out / "policy_by_type.csv", index=False)
     pd.DataFrame(variance_rows).to_csv(out / "policy_variance.csv", index=False)

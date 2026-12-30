@@ -8,6 +8,7 @@ holds the trial-level arrays of more than one testbed. Writes into
     fig_cum_vs_random.pdf    cumulative CAE difference from random (RL only)
     fig_pi_by_week.pdf       mean randomization probability by week (RL)
     fig_pi_spread.pdf        participant mean probability, last 12 weeks (RL)
+    fig_pi_hist.pdf          decision-level probabilities, weeks >= 2 (RL)
     fig_direction.pdf        type-level probability against true benefit
     tab_diff_random.tex      difference from random, STE units (tabular only)
     tab_policy_diag.tex      policy diagnostics (tabular only)
@@ -208,6 +209,32 @@ def fig_pi_spread(path, testbeds, part_means, nweek):
     _save(fig, path)
 
 
+def fig_pi_hist(path, testbeds, spread, bins):
+    """Distribution of decision-level probabilities (weeks >= 2, before dropout)."""
+    fig, axes = _grid(len(testbeds))
+    centers = 0.5 * (np.asarray(bins[:-1]) + np.asarray(bins[1:]))
+    for ax, (i, title) in zip(axes, testbeds):
+        for d in spread.get(i, []):
+            a = d["algorithm"]
+            h = np.asarray(d.get("hist", []), dtype=float)
+            if a not in COLOR or h.sum() == 0:
+                continue
+            ax.plot(centers, h / h.sum(), color=COLOR[a], lw=1.0,
+                    drawstyle="steps-mid", label=SHORT[a])
+        ax.axvline(0.5, color="0.6", lw=0.6)
+        ax.set_xlim(0, 1)
+        ax.set_title(title)
+    for ax in axes[len(testbeds):]:
+        ax.set_visible(False)
+    for k in range(0, len(axes), 3):
+        axes[k].set_ylabel("Share of decisions")
+    for ax in axes[max(0, len(testbeds) - 3):len(testbeds)]:
+        ax.set_xlabel("Randomization probability")
+    _legend(fig, _collect_legend(axes))
+    fig.tight_layout(rect=(0, 0.09, 1, 1))
+    _save(fig, path)
+
+
 def fig_direction(path, panels, types, direction):
     """``panels``: list of (testbed index, title, algorithm)."""
     ncol = min(2, len(panels))
@@ -236,7 +263,7 @@ def fig_direction(path, panels, types, direction):
         half = max(0.02, 1.15 * float(np.max(np.abs(p - 0.5))))
         ax.set_ylim(0.5 - half, 0.5 + half)
         ax.set_title(f"{SHORT[a]}, {title}")
-        ax.set_xlabel("Benefit of sending (always $-$ never, 36-week CAE total)")
+        ax.set_xlabel("Benefit of sending (36-week CAE)")
     for row in axes:
         row[0].set_ylabel("Type mean probability")
     fig.tight_layout()
@@ -352,6 +379,9 @@ def make_all(out, testbeds, specs, *, long_rows, cum, weekly, part_means, types,
             "Cumulative CAE difference\nfrom random")
     fig_pi_by_week(out / "fig_pi_by_week.pdf", testbeds, weekly)
     fig_pi_spread(out / "fig_pi_spread.pdf", testbeds, part_means, nweek)
+    if any(d.get("hist") for v in spread.values() for d in v):
+        from compare_arms import PI_BINS
+        fig_pi_hist(out / "fig_pi_hist.pdf", testbeds, spread, PI_BINS)
     # Direction: the psi = 0.5 testbed of each effect size, base and redistributed CAE.
     sel = [i for i, _ in testbeds if specs[i].stayer_fraction == 0.5] or [testbeds[-1][0]]
     titles = dict(testbeds)
