@@ -236,7 +236,7 @@ def fig_direction(path, panels, types, direction):
         half = max(0.02, 1.15 * float(np.max(np.abs(p - 0.5))))
         ax.set_ylim(0.5 - half, 0.5 + half)
         ax.set_title(f"{SHORT[a]}, {title}")
-        ax.set_xlabel("Benefit of sending (always $-$ never, STE units)")
+        ax.set_xlabel("Benefit of sending (always $-$ never, 36-week CAE total)")
     for row in axes:
         row[0].set_ylabel("Type mean probability")
     fig.tight_layout()

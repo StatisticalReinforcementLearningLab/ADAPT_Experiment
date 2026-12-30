@@ -306,8 +306,10 @@ def direction_diagnostics(arms, seeds, nweek):
     """Is the RL policy of a participant type aligned with its true benefit?
 
     For each participant type ``u``, the benefit of sending is
-    ``mean(G_always - G_never) / sd_u`` over all draws of ``u`` (STE units;
-    positive means sending more is better). For each RL arm, ``pi_u`` is the
+    ``mean(G_always - G_never)`` over all draws of ``u``: the difference in
+    the CAE total over all weeks on the raw 1-7 scale (positive means
+    sending more is better). The standardized benefit (divided by the SD of
+    the total under never-send) is kept in ``policy_by_type.csv``. For each RL arm, ``pi_u`` is the
     mean, over the draws of ``u``, of the participant's mean randomization
     probability in the last 12 weeks before dropout. A policy that learns the
     individual effect gives a positive correlation between ``pi_u`` and the
@@ -318,16 +320,15 @@ def direction_diagnostics(arms, seeds, nweek):
     """
     if NEVER not in arms or "always_send" not in arms:
         return [], []
-    sd = _never_sd_by_uid(arms, seeds)
-    if sd is None:
-        return [], []
+    sd = _never_sd_by_uid(arms, seeds) or {}
     benefit = {}
     for s in seeds:
         ga = np.nansum(arms["always_send"][s]["cae"], axis=1)
         gn = np.nansum(arms[NEVER][s]["cae"], axis=1)
         for u, d in zip(arms[NEVER][s]["uids"], ga - gn):
             benefit.setdefault(int(u), []).append(float(d))
-    benefit = {u: np.mean(v) / sd[u] for u, v in benefit.items() if sd.get(u, 0) > 0}
+    benefit_std = {u: np.mean(v) / sd[u] for u, v in benefit.items() if sd.get(u, 0) > 0}
+    benefit = {u: float(np.mean(v)) for u, v in benefit.items()}
     last = max(1, nweek - 11)
     rows, per_type = [], {}
     for a in RL_ARMS:
@@ -362,7 +363,8 @@ def direction_diagnostics(arms, seeds, nweek):
             "n_draws": int(allv.size),
         })
         for u, p_, b in zip(types, pi_u, b_u):
-            per_type.setdefault(u, {"uid": u, "benefit_always_vs_never": b})[a] = p_
+            per_type.setdefault(u, {"uid": u, "benefit_always_vs_never": b,
+                                    "benefit_std": benefit_std.get(u, np.nan)})[a] = p_
     return rows, list(per_type.values())
 
 
@@ -542,7 +544,8 @@ def testbed_markdown(name, rows, notes, checks, nweek=36, weekly=(), spread=(),
         n_t = direction[0]["n_types"]
         lines += ["", f"**Does the policy follow the true benefit? ({n_t} participant types, "
                   f"weeks {max(1, nweek - 11)}–{nweek})**", "",
-                  "Benefit of a type: always − never in STE units. Mean π of a type: "
+                  "Benefit of a type: always − never, difference in the CAE total over all "
+                  "weeks (raw 1–7 scale). Mean π of a type: "
                   "averaged over its draws. Between-type share: share of the variance of a "
                   "participant's mean π explained by the type (near 0 = the same type gets "
                   "unrelated policies in different trials).", "",
