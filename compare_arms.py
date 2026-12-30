@@ -364,6 +364,104 @@ def direction_diagnostics(arms, seeds, nweek):
     return rows, list(per_type.values())
 
 
+def variance_decomposition(arms, seeds, rng_seed=0):
+    """Where does the variation of the RL probability come from?
+
+    Uses decisions of weeks >= 2 before dropout, Tuesday to Saturday only:
+    RLSVI updates its parameters on Monday night, so within these days the
+    parameters are fixed and the probability changes only with the state.
+    Each simulated participant (one participant in one trial) is analysed on
+    its own; the trials are pooled only when the sums of squares are added.
+
+    Returns rows with the shares of the total variance that lie between
+    simulated participants, between weeks of the same participant, and
+    between decision times of the same week, plus two state contrasts that
+    the action block can express directly: afternoon minus morning, and
+    Saturday minus Tuesday-Friday. Each contrast is computed within a
+    participant and summarized by its root mean square across participants
+    (it counts a shift common to everyone and shifts that differ between
+    participants), next to its value under a null that randomly relabels the
+    morning/afternoon decisions of each day (sign flip) or the Saturday of
+    each week. A ratio near 1 means the contrast is no larger than the
+    day-to-day variation of the probability.
+    """
+    rng = np.random.default_rng(rng_seed)
+    rows = []
+    for a in RL_ARMS:
+        if a not in arms:
+            continue
+        sx = sxx = n = a_uw = a_u = 0.0
+        slot, slot0, sat, sat0 = [], [], [], []
+        for s in seeds:
+            r = arms[a][s]
+            pi_all = r["pi"]
+            m_all = pre_dropout_mask(pi_all.shape, r["dropout_day"])
+            pi, m = pi_all[:, 1:, 1:6, :], m_all[:, 1:, 1:6, :]      # wk >= 2, Tue-Sat
+            x = np.where(m, pi, 0.0)
+            n_uw = m.sum(axis=(2, 3)).astype(float)
+            s_uw = x.sum(axis=(2, 3))
+            n_u, s_u = n_uw.sum(axis=1), s_uw.sum(axis=1)
+            sx += x.sum()
+            sxx += (x * x).sum()
+            n += m.sum()
+            a_uw += np.sum(np.where(n_uw > 0, s_uw ** 2 / np.maximum(n_uw, 1), 0.0))
+            a_u += np.sum(np.where(n_u > 0, s_u ** 2 / np.maximum(n_u, 1), 0.0))
+            # Afternoon minus morning, days with both decisions observed.
+            both = m[..., 0] & m[..., 1]
+            d = np.where(both, pi[..., 1] - pi[..., 0], 0.0)
+            nd = both.sum(axis=(1, 2))
+            flip = rng.choice((-1.0, 1.0), size=d.shape)
+            ok = nd >= 10
+            slot.extend((d.sum(axis=(1, 2))[ok] / nd[ok]).tolist())
+            slot0.extend(((d * flip).sum(axis=(1, 2))[ok] / nd[ok]).tolist())
+            # Saturday minus Tuesday-Friday, weeks with Saturday and >= 1 other day.
+            day_n = m.sum(axis=3)
+            day_pi = np.where(day_n > 0, x.sum(axis=3) / np.maximum(day_n, 1), np.nan)
+            obs = day_n > 0                                          # (U, W, 5)
+
+            def week_diff(k):
+                tgt = np.take_along_axis(day_pi, k[..., None], axis=2)[..., 0]
+                tgt_obs = np.take_along_axis(obs, k[..., None], axis=2)[..., 0]
+                others = obs.copy()
+                np.put_along_axis(others, k[..., None], False, axis=2)
+                o_mean = np.where(others, np.nan_to_num(day_pi), 0.0).sum(axis=2) / \
+                    np.maximum(others.sum(axis=2), 1)
+                valid = tgt_obs & (others.sum(axis=2) > 0)
+                return np.where(valid, tgt - o_mean, np.nan), valid
+
+            k_sat = np.full(obs.shape[:2], 4)
+            k_rand = rng.integers(0, 5, size=obs.shape[:2])
+            for k, store in ((k_sat, sat), (k_rand, sat0)):
+                wd, valid = week_diff(k)
+                nv = valid.sum(axis=1)
+                okw = nv >= 5
+                store.extend((np.nansum(wd, axis=1)[okw] / nv[okw]).tolist())
+        if n == 0:
+            continue
+        grand2 = sx * sx / n
+        ss_tot = sxx - grand2
+        ss_between = a_u - grand2
+        ss_week = a_uw - a_u
+        ss_within = sxx - a_uw
+
+        def rms(v):
+            v = np.asarray(v, dtype=float)
+            return float(np.sqrt(np.mean(v * v))) if v.size else np.nan
+
+        rows.append({
+            "algorithm": a, "label": LABELS[a], "n_decisions": int(n),
+            "sd_pi": float(np.sqrt(ss_tot / n)),
+            "share_between_participants": float(ss_between / ss_tot),
+            "share_between_weeks": float(ss_week / ss_tot),
+            "share_within_week": float(ss_within / ss_tot),
+            "pm_minus_am_mean": float(np.mean(slot)) if slot else np.nan,
+            "pm_minus_am_rms": rms(slot), "pm_minus_am_rms_null": rms(slot0),
+            "sat_minus_weekday_mean": float(np.mean(sat)) if sat else np.nan,
+            "sat_minus_weekday_rms": rms(sat), "sat_minus_weekday_rms_null": rms(sat0),
+        })
+    return rows
+
+
 def _fmt(m, se, digits=4):
     if not np.isfinite(m):
         return "–"
@@ -371,7 +469,7 @@ def _fmt(m, se, digits=4):
 
 
 def testbed_markdown(name, rows, notes, checks, nweek=36, weekly=(), spread=(),
-                     direction=()):
+                     direction=(), variance=()):
     lines = [f"## {name}", ""]
     lines += [f"- {n}" for n in notes]
     if checks:
@@ -423,6 +521,26 @@ def testbed_markdown(name, rows, notes, checks, nweek=36, weekly=(), spread=(),
                 f"| {d['label']} | {d['corr_pearson']:.2f} | {d['corr_spearman']:.2f} "
                 f"| {d['slope']:.3f} | {d['sd_type_mean_pi']:.3f} "
                 f"| {d['share_between_types']:.2f} |")
+    if variance:
+        lines += ["", "**Where does the variation of π come from? (weeks ≥ 2, Tuesday–Saturday, "
+                  "before dropout; parameters are fixed within these days)**", "",
+                  "Shares of the variance of π. Contrasts are computed within each simulated "
+                  "participant; RMS is their root mean square across participants, and null "
+                  "RMS is the same after randomly relabelling morning/afternoon or Saturday "
+                  "(ratio near 1: no systematic contrast).", "",
+                  "| Algorithm | SD of π | Between participants | Between weeks | Within week "
+                  "| PM − AM: mean / RMS / null RMS | Sat − Tue–Fri: mean / RMS / null RMS |",
+                  "|---|---|---|---|---|---|---|"]
+        for d in variance:
+            lines.append(
+                f"| {d['label']} | {d['sd_pi']:.3f} "
+                f"| {100 * d['share_between_participants']:.0f}% "
+                f"| {100 * d['share_between_weeks']:.0f}% "
+                f"| {100 * d['share_within_week']:.0f}% "
+                f"| {d['pm_minus_am_mean']:.3f} / {d['pm_minus_am_rms']:.3f} / "
+                f"{d['pm_minus_am_rms_null']:.3f} "
+                f"| {d['sat_minus_weekday_mean']:.3f} / {d['sat_minus_weekday_rms']:.3f} / "
+                f"{d['sat_minus_weekday_rms_null']:.3f} |")
     lines.append("")
     return lines
 
@@ -466,9 +584,9 @@ def main(argv=None):
           "of the STE). Send probabilities use decisions before permanent "
           "dropout only.", ""]
     long_rows, cross, weekly_rows, spread_rows = [], {}, [], []
-    direction_rows, type_rows = [], []
+    direction_rows, type_rows, variance_rows = [], [], []
     P = {"cum": {}, "weekly": {}, "part": {}, "spread": {}, "direction": {},
-         "types": {}, "testbeds": []}
+         "types": {}, "variance": {}, "testbeds": []}
     nweek_all = 36
     for i in idx:
         spec = cat[i]
@@ -496,6 +614,10 @@ def main(argv=None):
         if seeds:
             P["direction"][i], P["types"][i] = direction, per_type
             P["testbeds"].append((i, paper_figures.testbed_title(spec)))
+        variance = variance_decomposition(merged, seeds) if seeds else []
+        P["variance"][i] = variance
+        for d in variance:
+            variance_rows.append({"testbed_index": i, "testbed": name, **d})
         notes.append(f"seeds used (present for every algorithm): {len(seeds)}")
         print(f"[{i}] {name}: {len(rows)} algorithms, {len(seeds)} paired seeds")
         for c in checks:
@@ -505,7 +627,7 @@ def main(argv=None):
         if not rows:
             notes.append("no results yet")
         md += testbed_markdown(f"Testbed {i}: {name}", rows, notes, checks,
-                               nweek or 36, weekly, spread, direction)
+                               nweek or 36, weekly, spread, direction, variance)
         for d in direction:
             direction_rows.append({"testbed_index": i, "testbed": name, **d})
         for d in per_type:
@@ -535,13 +657,15 @@ def main(argv=None):
     pd.DataFrame(spread_rows).to_csv(out / "policy_spread.csv", index=False)
     pd.DataFrame(direction_rows).to_csv(out / "policy_direction.csv", index=False)
     pd.DataFrame(type_rows).to_csv(out / "policy_by_type.csv", index=False)
+    pd.DataFrame(variance_rows).to_csv(out / "policy_variance.csv", index=False)
     pd.DataFrame([{"testbed_index": i, **r} for i, rows_ in P["cum"].items()
                   for r in rows_]).to_csv(out / "cumulative_differences.csv", index=False)
     if P["testbeds"] and not args.no_figures:
         paper = paper_figures.make_all(
             out, P["testbeds"], cat, long_rows=long_rows, cum=P["cum"],
             weekly=P["weekly"], part_means=P["part"], types=P["types"],
-            direction=P["direction"], spread=P["spread"], nweek=nweek_all)
+            direction=P["direction"], spread=P["spread"], nweek=nweek_all,
+            variance=P["variance"])
         print(f"Saved paper figures and tables in {paper}")
     print(f"Saved {out / 'summary.md'} and {out / 'results_long.csv'}")
     return out

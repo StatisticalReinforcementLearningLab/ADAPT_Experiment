@@ -11,6 +11,7 @@ holds the trial-level arrays of more than one testbed. Writes into
     fig_direction.pdf        type-level probability against true benefit
     tab_diff_random.tex      difference from random, STE units (tabular only)
     tab_policy_diag.tex      policy diagnostics (tabular only)
+    tab_variance.tex         variance shares of the probability (tabular only)
 
 Tables contain only the ``tabular`` environment so the caption and label
 can be written in the paper. They need ``\\usepackage{booktabs}``.
@@ -309,8 +310,36 @@ def tab_policy_diag(path, cols, spread, direction, specs):
     Path(path).write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
+def tab_variance(path, cols, variance, specs):
+    """Variance shares of pi and the two state contrasts, selected testbeds."""
+    va = {(i, d["algorithm"]): d for i in cols for d in variance.get(i, [])}
+    lines = [r"\begin{tabular}{l" + "rrrrr" * len(cols) + "}", r"\toprule"]
+    lines.append(" & " + " & ".join(
+        rf"\multicolumn{{5}}{{c}}{{STE {Path(str(specs[i].params_dir)).name.replace('env_para_ste', '')}, "
+        rf"$\psi={specs[i].stayer_fraction:g}$}}" for i in cols) + r" \\")
+    lines.append(" ".join(rf"\cmidrule(lr){{{2 + 5 * k}-{6 + 5 * k}}}" for k in range(len(cols))))
+    lines.append("Algorithm & " + " & ".join(
+        ["Part. & Weeks & Within & PM/AM & Sat"] * len(cols)) + r" \\")
+    lines.append(r"\midrule")
+    for a in RL:
+        cells = []
+        for i in cols:
+            d = va.get((i, a))
+            if d is None:
+                cells += ["--"] * 5
+                continue
+            cells += [f"{100 * d['share_between_participants']:.0f}\\%",
+                      f"{100 * d['share_between_weeks']:.0f}\\%",
+                      f"{100 * d['share_within_week']:.0f}\\%",
+                      f"{d['pm_minus_am_rms'] / d['pm_minus_am_rms_null']:.2f}",
+                      f"{d['sat_minus_weekday_rms'] / d['sat_minus_weekday_rms_null']:.2f}"]
+        lines.append(f"{SHORT[a]} & " + " & ".join(cells) + r" \\")
+    lines += [r"\bottomrule", r"\end{tabular}"]
+    Path(path).write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
 def make_all(out, testbeds, specs, *, long_rows, cum, weekly, part_means, types,
-             direction, spread, nweek):
+             direction, spread, nweek, variance=None):
     """``testbeds``: list of (index, title) in display order."""
     out = Path(out) / "paper"
     out.mkdir(parents=True, exist_ok=True)
@@ -328,4 +357,6 @@ def make_all(out, testbeds, specs, *, long_rows, cum, weekly, part_means, types,
     fig_direction(out / "fig_direction.pdf", panels[:4], types, direction)
     tab_diff_random(out / "tab_diff_random.tex", testbeds, long_rows, specs)
     tab_policy_diag(out / "tab_policy_diag.tex", sel[:2], spread, direction, specs)
+    if variance:
+        tab_variance(out / "tab_variance.tex", sel[:2], variance, specs)
     return out
