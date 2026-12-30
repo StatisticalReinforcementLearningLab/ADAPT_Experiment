@@ -364,6 +364,27 @@ def direction_diagnostics(arms, seeds, nweek):
     return rows, list(per_type.values())
 
 
+def between_type_share(values, uids):
+    """Share of the variance of ``values`` explained by the participant type.
+
+    One-way random-effects decomposition with unequal group sizes: the
+    between-type variance is the variance of the type means minus the
+    average within-type variance divided by the average group size.
+    """
+    groups = {}
+    for v, u in zip(values, uids):
+        if np.isfinite(v):
+            groups.setdefault(int(u), []).append(float(v))
+    groups = {u: g for u, g in groups.items() if len(g) > 1}
+    if len(groups) < 3:
+        return np.nan
+    means = np.array([np.mean(g) for g in groups.values()])
+    within = float(np.mean([np.var(g, ddof=1) for g in groups.values()]))
+    n_bar = float(np.mean([len(g) for g in groups.values()]))
+    between = max(float(np.var(means, ddof=1)) - within / n_bar, 0.0)
+    return between / (between + within) if between + within > 0 else np.nan
+
+
 def variance_decomposition(arms, seeds, rng_seed=0):
     """Where does the variation of the RL probability come from?
 
@@ -383,7 +404,11 @@ def variance_decomposition(arms, seeds, rng_seed=0):
     participants), next to its value under a null that randomly relabels the
     morning/afternoon decisions of each day (sign flip) or the Saturday of
     each week. A ratio near 1 means the contrast is no larger than the
-    day-to-day variation of the probability.
+    day-to-day variation of the probability. ``*_between_type`` is the share
+    of the variance of a participant's contrast explained by the participant
+    type: a true state-dependent effect of a type gives the same contrast in
+    every trial, so this share is large; a contrast learned from noise gives
+    a share near 0.
     """
     rng = np.random.default_rng(rng_seed)
     rows = []
@@ -392,6 +417,7 @@ def variance_decomposition(arms, seeds, rng_seed=0):
             continue
         sx = sxx = n = a_uw = a_u = 0.0
         slot, slot0, sat, sat0 = [], [], [], []
+        slot_u, sat_u = [], []
         for s in seeds:
             r = arms[a][s]
             pi_all = r["pi"]
@@ -413,6 +439,7 @@ def variance_decomposition(arms, seeds, rng_seed=0):
             flip = rng.choice((-1.0, 1.0), size=d.shape)
             ok = nd >= 10
             slot.extend((d.sum(axis=(1, 2))[ok] / nd[ok]).tolist())
+            slot_u.extend(np.asarray(r["uids"])[ok].tolist())
             slot0.extend(((d * flip).sum(axis=(1, 2))[ok] / nd[ok]).tolist())
             # Saturday minus Tuesday-Friday, weeks with Saturday and >= 1 other day.
             day_n = m.sum(axis=3)
@@ -436,6 +463,8 @@ def variance_decomposition(arms, seeds, rng_seed=0):
                 nv = valid.sum(axis=1)
                 okw = nv >= 5
                 store.extend((np.nansum(wd, axis=1)[okw] / nv[okw]).tolist())
+                if store is sat:
+                    sat_u.extend(np.asarray(r["uids"])[okw].tolist())
         if n == 0:
             continue
         grand2 = sx * sx / n
@@ -458,6 +487,8 @@ def variance_decomposition(arms, seeds, rng_seed=0):
             "pm_minus_am_rms": rms(slot), "pm_minus_am_rms_null": rms(slot0),
             "sat_minus_weekday_mean": float(np.mean(sat)) if sat else np.nan,
             "sat_minus_weekday_rms": rms(sat), "sat_minus_weekday_rms_null": rms(sat0),
+            "pm_minus_am_between_type": between_type_share(slot, slot_u),
+            "sat_minus_weekday_between_type": between_type_share(sat, sat_u),
         })
     return rows
 
@@ -527,9 +558,12 @@ def testbed_markdown(name, rows, notes, checks, nweek=36, weekly=(), spread=(),
                   "Shares of the variance of π. Contrasts are computed within each simulated "
                   "participant; RMS is their root mean square across participants, and null "
                   "RMS is the same after randomly relabelling morning/afternoon or Saturday "
-                  "(ratio near 1: no systematic contrast).", "",
+                  "(ratio near 1: no systematic contrast). Between-type: share of the variance "
+                  "of a participant's contrast explained by the participant type (near 0: the "
+                  "same type gets unrelated contrasts in different trials).", "",
                   "| Algorithm | SD of π | Between participants | Between weeks | Within week "
-                  "| PM − AM: mean / RMS / null RMS | Sat − Tue–Fri: mean / RMS / null RMS |",
+                  "| PM − AM: mean / RMS / null RMS / between-type "
+                  "| Sat − Tue–Fri: mean / RMS / null RMS / between-type |",
                   "|---|---|---|---|---|---|---|"]
         for d in variance:
             lines.append(
@@ -538,9 +572,10 @@ def testbed_markdown(name, rows, notes, checks, nweek=36, weekly=(), spread=(),
                 f"| {100 * d['share_between_weeks']:.0f}% "
                 f"| {100 * d['share_within_week']:.0f}% "
                 f"| {d['pm_minus_am_mean']:.3f} / {d['pm_minus_am_rms']:.3f} / "
-                f"{d['pm_minus_am_rms_null']:.3f} "
+                f"{d['pm_minus_am_rms_null']:.3f} / {d['pm_minus_am_between_type']:.2f} "
                 f"| {d['sat_minus_weekday_mean']:.3f} / {d['sat_minus_weekday_rms']:.3f} / "
-                f"{d['sat_minus_weekday_rms_null']:.3f} |")
+                f"{d['sat_minus_weekday_rms_null']:.3f} / "
+                f"{d['sat_minus_weekday_between_type']:.2f} |")
     lines.append("")
     return lines
 

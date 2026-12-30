@@ -313,26 +313,28 @@ def tab_policy_diag(path, cols, spread, direction, specs):
 def tab_variance(path, cols, variance, specs):
     """Variance shares of pi and the two state contrasts, selected testbeds."""
     va = {(i, d["algorithm"]): d for i in cols for d in variance.get(i, [])}
-    lines = [r"\begin{tabular}{l" + "rrrrr" * len(cols) + "}", r"\toprule"]
+    lines = [r"\begin{tabular}{l" + "rrrrrrr" * len(cols) + "}", r"\toprule"]
     lines.append(" & " + " & ".join(
-        rf"\multicolumn{{5}}{{c}}{{STE {Path(str(specs[i].params_dir)).name.replace('env_para_ste', '')}, "
+        rf"\multicolumn{{7}}{{c}}{{STE {Path(str(specs[i].params_dir)).name.replace('env_para_ste', '')}, "
         rf"$\psi={specs[i].stayer_fraction:g}$}}" for i in cols) + r" \\")
-    lines.append(" ".join(rf"\cmidrule(lr){{{2 + 5 * k}-{6 + 5 * k}}}" for k in range(len(cols))))
+    lines.append(" ".join(rf"\cmidrule(lr){{{2 + 7 * k}-{8 + 7 * k}}}" for k in range(len(cols))))
     lines.append("Algorithm & " + " & ".join(
-        ["Part. & Weeks & Within & PM/AM & Sat"] * len(cols)) + r" \\")
+        ["Part. & Weeks & Within & PM/AM & PM/AM type & Sat & Sat type"] * len(cols)) + r" \\")
     lines.append(r"\midrule")
     for a in RL:
         cells = []
         for i in cols:
             d = va.get((i, a))
             if d is None:
-                cells += ["--"] * 5
+                cells += ["--"] * 7
                 continue
             cells += [f"{100 * d['share_between_participants']:.0f}\\%",
                       f"{100 * d['share_between_weeks']:.0f}\\%",
                       f"{100 * d['share_within_week']:.0f}\\%",
                       f"{d['pm_minus_am_rms'] / d['pm_minus_am_rms_null']:.2f}",
-                      f"{d['sat_minus_weekday_rms'] / d['sat_minus_weekday_rms_null']:.2f}"]
+                      f"{d['pm_minus_am_between_type']:.2f}",
+                      f"{d['sat_minus_weekday_rms'] / d['sat_minus_weekday_rms_null']:.2f}",
+                      f"{d['sat_minus_weekday_between_type']:.2f}"]
         lines.append(f"{SHORT[a]} & " + " & ".join(cells) + r" \\")
     lines += [r"\bottomrule", r"\end{tabular}"]
     Path(path).write_text("\n".join(lines) + "\n", encoding="utf-8")
