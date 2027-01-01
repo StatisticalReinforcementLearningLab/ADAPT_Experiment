@@ -100,34 +100,45 @@ def _testbed_name(spec) -> str:
 
 
 def load_setting(root: Path, arms, n_seeds: int, params_dir=None):
-    """``{arm: {seed: dict}}`` from the newest folder of each seed under ``root``.
+    """``{arm: {seed: dict}}`` from the run folders under ``root``.
+
+    For each seed and each arm, the newest folder of that seed that contains
+    the arm is used, so arms run in separate jobs (e.g. benchmarks added
+    later) are combined. This is valid because an arm's trajectories depend
+    only on the seed, not on the other arms run in the same job.
 
     Each dict holds ``cae`` (n_users, nweek) raw-scale realized CAE without
     the baseline, ``pi`` (n_users, nweek, 6, 2) and ``dropout_day``.
     """
     if not root.is_dir():
         return {}, None, f"missing folder {root}"
-    run_dirs, reason = _latest_seed_batch_run_dirs(
-        discover_run_dirs(root), n_seeds=n_seeds)
-    if not run_dirs:
+    all_dirs = [d for d in discover_run_dirs(root)
+                if _run_seed(d) is not None and 0 <= _run_seed(d) < n_seeds]
+    if not all_dirs:
         return {}, None, f"no run folders in {root}"
-    cfg = _load_config(run_dirs[0])
-    pdir = resolve_denorm_params_dir(cfg.get("params_dir"), cli_params_dir=params_dir)
-    out = {}
-    for d in run_dirs:
+    _, reason = _latest_seed_batch_run_dirs(all_dirs, n_seeds=n_seeds)
+    newest_first = sorted(all_dirs, key=lambda d: d.name, reverse=True)
+    pick = {}                                    # (arm, seed) -> folder
+    for d in newest_first:
         seed = _run_seed(d)
         for arm in arms:
-            f = d / f"{arm}.npz"
-            if not f.exists():
-                continue
-            with np.load(f) as z:
-                cae = denormalize_CAE(z["cae_runs"], params_dir=pdir)[0, :, 1:]
-                out.setdefault(arm, {})[seed] = {
-                    "cae": np.asarray(cae, dtype=float),
-                    "pi": np.asarray(z["piA_runs"][0], dtype=float),
-                    "dropout_day": np.asarray(z["dropout_day"][0], dtype=int),
-                    "uids": np.asarray(z["run_uids"][0]) if "run_uids" in z.files else None,
-                }
+            if (arm, seed) not in pick and (d / f"{arm}.npz").exists():
+                pick[(arm, seed)] = d
+    cfg = _load_config(newest_first[0])
+    pdir = resolve_denorm_params_dir(cfg.get("params_dir"), cli_params_dir=params_dir)
+    nweeks = {int(_load_config(d).get("nweek", cfg["nweek"])) for d in set(pick.values())}
+    if len(nweeks) > 1:
+        raise ValueError(f"{root}: run folders with different horizons {sorted(nweeks)}")
+    out = {}
+    for (arm, seed), d in sorted(pick.items(), key=lambda kv: (kv[0][1], kv[0][0])):
+        with np.load(d / f"{arm}.npz") as z:
+            cae = denormalize_CAE(z["cae_runs"], params_dir=pdir)[0, :, 1:]
+            out.setdefault(arm, {})[seed] = {
+                "cae": np.asarray(cae, dtype=float),
+                "pi": np.asarray(z["piA_runs"][0], dtype=float),
+                "dropout_day": np.asarray(z["dropout_day"][0], dtype=int),
+                "uids": np.asarray(z["run_uids"][0]) if "run_uids" in z.files else None,
+            }
     return out, int(cfg["nweek"]), f"{root.name}: {reason}"
 
 

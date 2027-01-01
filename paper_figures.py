@@ -337,6 +337,15 @@ def tab_policy_diag(path, cols, spread, direction, specs):
     Path(path).write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
+def _ratio(a, b):
+    """``a / b`` to two decimals, ``--`` when undefined (e.g. a constant policy)."""
+    return f"{a / b:.2f}" if np.isfinite(a) and np.isfinite(b) and b > 0 else "--"
+
+
+def _num(x):
+    return f"{x:.2f}" if np.isfinite(x) else "--"
+
+
 def tab_variance(path, cols, variance, specs):
     """Variance shares of pi and the two state contrasts, selected testbeds."""
     va = {(i, d["algorithm"]): d for i in cols for d in variance.get(i, [])}
@@ -358,10 +367,10 @@ def tab_variance(path, cols, variance, specs):
             cells += [f"{100 * d['share_between_participants']:.0f}\\%",
                       f"{100 * d['share_between_weeks']:.0f}\\%",
                       f"{100 * d['share_within_week']:.0f}\\%",
-                      f"{d['pm_minus_am_rms'] / d['pm_minus_am_rms_null']:.2f}",
-                      f"{d['pm_minus_am_between_type']:.2f}",
-                      f"{d['sat_minus_weekday_rms'] / d['sat_minus_weekday_rms_null']:.2f}",
-                      f"{d['sat_minus_weekday_between_type']:.2f}"]
+                      _ratio(d["pm_minus_am_rms"], d["pm_minus_am_rms_null"]),
+                      _num(d["pm_minus_am_between_type"]),
+                      _ratio(d["sat_minus_weekday_rms"], d["sat_minus_weekday_rms_null"]),
+                      _num(d["sat_minus_weekday_between_type"])]
         lines.append(f"{SHORT[a]} & " + " & ".join(cells) + r" \\")
     lines += [r"\bottomrule", r"\end{tabular}"]
     Path(path).write_text("\n".join(lines) + "\n", encoding="utf-8")

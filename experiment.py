@@ -3442,9 +3442,12 @@ ALGORITHMS = {
 BASE_ONLY_ALGORITHMS = ("rl_v1_base_g09", "never_send", "always_send", "random_send")
 if BELIEF_METHOD != "ensemble_em" or COUPLING != "plugin":
     ALGORITHMS = {n: ALGORITHMS[n] for n in BASE_ONLY_ALGORITHMS}
-# ADAPR_ALGORITHMS=a,b,c runs only these arms (e.g. a long-horizon check of the
-# base algorithm). Unknown names are an error.
-_ARM_SUBSET = [a.strip() for a in os.getenv("ADAPR_ALGORITHMS", "").split(",") if a.strip()]
+# ADAPR_ALGORITHMS=a:b:c runs only these arms (e.g. a long-horizon check of the
+# base algorithm). Colons, commas, plus signs or spaces separate the names; use
+# colons with ``sbatch --export``, which itself splits on commas. Unknown names
+# are an error.
+import re as _re
+_ARM_SUBSET = [a for a in _re.split(r"[,:+\s]+", os.getenv("ADAPR_ALGORITHMS", "")) if a]
 if _ARM_SUBSET:
     _unknown = sorted(set(_ARM_SUBSET) - set(ALGORITHMS))
     if _unknown:
